@@ -60,7 +60,9 @@ def _run(account):
 
 @pytest.mark.django_db
 def test_reports_a_missing_engagement_permission_by_consequence(fb_account):
-    provider = _provider(scopes=["pages_read_user_content"], subscribed_fields=["feed", "mention", "messages"])
+    provider = _provider(
+        scopes=["pages_read_user_content"], subscribed_fields=["feed", "mention", "messages", "message_echoes"]
+    )
 
     output = _run({"id": str(fb_account.id), "provider": provider})
 
@@ -98,7 +100,7 @@ def test_a_healthy_account_reports_no_failures(fb_account, settings):
     settings.FACEBOOK_WEBHOOK_VERIFY_TOKEN = "a-token"
     provider = _provider(
         scopes=["pages_manage_engagement", "pages_read_user_content"],
-        subscribed_fields=["feed", "mention", "messages"],
+        subscribed_fields=["feed", "mention", "messages", "message_echoes"],
     )
 
     output = _run({"id": str(fb_account.id), "provider": provider})
@@ -139,7 +141,7 @@ def test_read_insights_is_not_reported_missing_when_analytics_is_off(fb_account,
             }
 
         def get_webhook_subscriptions(self, _token, _account_id):
-            return [{"id": "app-1", "subscribed_fields": ["feed", "mention", "messages"]}]
+            return [{"id": "app-1", "subscribed_fields": ["feed", "mention", "messages", "message_echoes"]}]
 
         def _request(self, *_args, **_kwargs):
             return MagicMock(json=MagicMock(return_value={"data": []}))

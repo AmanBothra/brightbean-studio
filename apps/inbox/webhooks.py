@@ -15,9 +15,9 @@ from django_ratelimit.decorators import ratelimit
 from apps.common.validators import safe_xml_fromstring
 from apps.credentials.models import resolve_app_secret, resolve_app_secrets
 from apps.social_accounts.models import SocialAccount
-from providers.meta_messaging import message_timestamp, normalize_attachments
+from providers.meta_messaging import META_DM_PLATFORMS, message_timestamp, normalize_attachments
 
-from .conversations import inherit_dm_assignee
+from .conversations import inherit_dm_assignee, inherit_outbound_status
 from .models import InboxMessage
 from .sentiment import analyze_sentiment
 
@@ -180,6 +180,8 @@ def _handle_facebook_change(account, change: dict):
         _upsert_instagram_comment(account, value)
     elif field == "mentions":
         _upsert_instagram_mention(account, value)
+    elif field in ("messages", "message_echoes") and account.platform in META_DM_PLATFORMS:
+        _handle_facebook_messaging(account, value)
 
 
 def _is_own_activity(account, from_data: dict) -> bool:
@@ -403,8 +405,13 @@ def _handle_facebook_messaging(account, messaging: dict):
         return
 
     sender = messaging.get("sender", {})
-    if message_data.get("is_echo") or _is_own_activity(account, sender):
-        return
+    outgoing = bool(message_data.get("is_echo") or _is_own_activity(account, sender))
+    if outgoing:
+        if account.platform not in META_DM_PLATFORMS:
+            return
+        sender = messaging.get("recipient") or {}
+        if _is_own_activity(account, sender):
+            return
     sender_id = str(sender.get("id") or "")
     if not sender_id:
         return
@@ -428,6 +435,8 @@ def _handle_facebook_messaging(account, messaging: dict):
         "attachments": normalize_attachments(message_data.get("attachments", [])),
         "is_unsupported": bool(message_data.get("is_unsupported")),
     }
+    if outgoing:
+        extra.update(direction="outbound", recipient_id=sender_id)
     if messaging.get("conversation_id"):
         extra["conversation_id"] = str(messaging["conversation_id"])
 
@@ -491,7 +500,10 @@ def _create_if_new(
         from .tasks import InboxSyncEngine
 
         inherit_dm_assignee(obj)
-        InboxSyncEngine()._notify_new_message(obj)
+        if extra.get("direction") == "outbound":
+            inherit_outbound_status(obj)
+        else:
+            InboxSyncEngine()._notify_new_message(obj)
 
 
 # --- YouTube PubSubHubbub ---

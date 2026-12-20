@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-BrightBean Studio is a Django 6 application. Keep feature code in the relevant module under `apps/`, such as `apps/inbox/` or `apps/publisher/`. Social platform adapters live in `providers/`. Review `providers/base.py` before adding an integration.
+Mento Social is a Django 6 application. Use **Mento Social** as the product name in UI, documentation, and user-facing communication. Keep feature code in the relevant module under `apps/`, such as `apps/inbox/` or `apps/publisher/`. Social platform adapters live in `providers/`. Review `providers/base.py` before adding an integration.
 
 Use `config/settings/` for environment-specific settings and `config/urls.py` for top-level routes. Shared HTML lives in `templates/`, static assets in `static/`, and Tailwind sources in `theme/static_src/`. Edit source files and rebuild CSS. The test suite lives in `tests/`, with shared fixtures in `conftest.py`.
 

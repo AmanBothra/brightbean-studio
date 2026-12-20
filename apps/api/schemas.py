@@ -757,13 +757,16 @@ class InboxReplyEligibilityResponse(Schema):
 
 
 class InboxMessageResponse(Schema):
-    """An inbound comment / mention / DM / review in the unified inbox."""
+    """A comment, mention, DM or review in the unified inbox."""
 
     id: uuid.UUID
     workspace_id: uuid.UUID
     social_account_id: uuid.UUID
     platform: str
     message_type: str
+    direction: Literal["inbound", "outbound"] = Field(
+        "inbound", description="Outgoing Instagram DMs identify the customer in the sender fields."
+    )
     status: str
     sentiment: str
     sender_name: str
@@ -799,6 +802,7 @@ class InboxMessageResponse(Schema):
             social_account_id=message.social_account_id,
             platform=message.social_account.platform,
             message_type=message.message_type,
+            direction="outbound" if message.extra.get("direction") == "outbound" else "inbound",
             status=message.status,
             sentiment=message.sentiment,
             sender_name=message.sender_name,

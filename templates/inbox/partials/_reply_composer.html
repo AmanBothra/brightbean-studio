@@ -1,6 +1,7 @@
 {% load humanize %}
 <!-- Reply composer -->
 <div class="border-t border-stone-200 px-5 py-3 flex-shrink-0" style="background: var(--surface-1);"
+     data-inbox-reply-message-id="{{ message.id }}"
      x-data="{ mode: 'reply', noteText: '', replyText: '' }">
 
     <!-- Pending draft replies (agent-created or saved for later) -->
@@ -53,11 +54,9 @@
 
     <!-- Reply form -->
     <div x-show="mode === 'reply'" x-transition>
-        {% if not reply_eligibility.can_send %}
-        <p class="mb-2 text-xs text-amber-800">{{ reply_eligibility.reason }} You can still save a draft.</p>
-        {% elif reply_eligibility.human_agent %}
-        <p class="mb-2 text-xs text-amber-800">Human support reply: review the message before sending. This reply uses your app's approved seven-day Human Agent access.</p>
-        {% endif %}
+        <p data-inbox-reply-window class="mb-2 text-xs text-amber-800"{% if reply_eligibility.can_send and not reply_eligibility.human_agent %} hidden{% endif %}>
+            {% if not reply_eligibility.can_send %}{{ reply_eligibility.reason }} You can still save a draft.{% elif reply_eligibility.human_agent %}Human support reply: review the message before sending. This reply uses your app's approved seven-day Human Agent access.{% endif %}
+        </p>
         <form hx-post="{% url 'inbox:send_reply' workspace_id=workspace.id message_id=message.id %}"
               hx-target="#inbox-thread"
               hx-swap="beforeend"
@@ -80,7 +79,7 @@
                             class="inline-flex items-center gap-1.5 px-4 py-1.5 text-[12px] font-semibold text-stone-600 rounded-full border border-stone-200 hover:bg-stone-50 transition-all duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
                         Save as draft
                     </button>
-                    <button type="submit"
+                    <button type="submit" data-inbox-send-reply
                             {% if not reply_eligibility.can_send %}disabled{% endif %}
                             class="btn-primary-hover inline-flex items-center gap-1.5 px-4 py-1.5 text-[12px] font-semibold text-on-primary rounded-full transition-all duration-150 cursor-pointer"
                             style="background: var(--primary); box-shadow: var(--shadow-primary);">

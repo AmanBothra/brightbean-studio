@@ -1,0 +1,92 @@
+<button type="button"
+        class="inline-flex items-center justify-center w-8 h-8 text-stone-600 bg-white border border-stone-200 rounded-full hover:bg-stone-50 hover:border-stone-300 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700"
+        aria-label="Chat sync help"
+        aria-haspopup="dialog"
+        aria-controls="sync-chat-help"
+        title="Chats not syncing?"
+        @click="$refs.syncChatHelp.showModal()">
+    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 11v5M12 8h.01"/>
+    </svg>
+</button>
+
+<dialog id="sync-chat-help" x-ref="syncChatHelp" class="sync-help-dialog"
+        aria-labelledby="sync-chat-help-title" @click.self="$el.close()">
+    <div class="flex items-start justify-between gap-4 p-5 border-b border-stone-200">
+        <div>
+            <h2 id="sync-chat-help-title" class="text-lg font-semibold">Chats not syncing?</h2>
+            <p class="text-sm text-stone-500 mt-1">Check message access for your connected Facebook and Instagram accounts.</p>
+        </div>
+        <button type="button" autofocus aria-label="Close chat sync help" @click="$refs.syncChatHelp.close()"
+                class="inline-flex items-center justify-center w-8 h-8 rounded-full text-stone-500 hover:bg-stone-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+    </div>
+
+    <div class="p-5 space-y-5 text-sm leading-relaxed text-stone-700">
+        {% if not has_meta_chat_accounts %}
+        {% if request.workspace_membership.effective_permissions.manage_social_accounts %}
+        <p>First, <a href="{% url 'social_accounts:connect' workspace_id=workspace.id %}" class="font-semibold text-brand-700 underline underline-offset-2">connect your Facebook Page or Instagram account</a>.</p>
+        {% else %}
+        <p>Ask your workspace admin to connect your Facebook Page or Instagram account first.</p>
+        {% endif %}
+        {% endif %}
+
+        <section aria-labelledby="sync-help-messenger">
+            <h3 id="sync-help-messenger" class="font-semibold text-stone-900 mb-2">Facebook Messenger</h3>
+            <ol class="list-decimal pl-5 space-y-3">
+                <li>Select your Facebook Page in <a href="https://business.facebook.com/" target="_blank" rel="noopener noreferrer" class="font-semibold text-brand-700 underline underline-offset-2">Meta Business Suite ↗</a> and make sure Messenger is available in its Inbox.
+                    {% for account in facebook_chat_pages %}
+                    <div class="mt-1.5"><a href="https://www.facebook.com/{{ account.account_platform_id|urlencode }}" target="_blank" rel="noopener noreferrer" class="font-semibold text-brand-700 underline underline-offset-2">Open connected Facebook Page{% if facebook_chat_pages|length > 1 %} {{ forloop.counter }}{% endif %} ↗</a></div>
+                    {% endfor %}
+                </li>
+                <li>Confirm your Facebook Page access includes managing messages. Reconnect the Page in connected channels and grant messaging permissions if requested.</li>
+            </ol>
+        </section>
+
+        <section class="pt-4 border-t border-stone-200" aria-labelledby="sync-help-facebook">
+            <h3 id="sync-help-facebook" class="font-semibold text-stone-900 mb-2">Instagram · Facebook Login</h3>
+            <ol class="list-decimal pl-5 space-y-3">
+                <li>
+                    Open the Facebook Page linked to Instagram, then switch to that Page's profile.
+                    {% if instagram_linked_pages %}
+                    <div class="flex flex-wrap gap-x-4 gap-y-1 mt-1.5">
+                        {% for account in instagram_linked_pages %}
+                        <a href="https://www.facebook.com/{{ account.webhook_target_id|urlencode }}" target="_blank" rel="noopener noreferrer"
+                           class="font-semibold text-brand-700 underline underline-offset-2">Open connected Facebook Page{% if instagram_linked_pages|length > 1 %} {{ forloop.counter }}{% endif %} ↗</a>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <div class="mt-1.5"><a href="https://www.facebook.com/" target="_blank" rel="noopener noreferrer" class="font-semibold text-brand-700 underline underline-offset-2">Open Facebook ↗</a></div>
+                    {% endif %}
+                </li>
+                <li>
+                    Open your Page's <a href="https://www.facebook.com/settings/?tab=linked_instagram" target="_blank" rel="noopener noreferrer"
+                    class="font-semibold text-brand-700 underline underline-offset-2">Connected Instagram settings ↗</a>.
+                    Check that the correct Instagram account is shown.
+                </li>
+                <li>Turn on <strong>Allow access to Instagram messages in Inbox</strong>. The switch should be blue.</li>
+            </ol>
+        </section>
+
+        <section class="pt-4 border-t border-stone-200" aria-labelledby="sync-help-instagram">
+            <h3 id="sync-help-instagram" class="font-semibold text-stone-900 mb-2">Instagram · Mobile app</h3>
+            <ol class="list-decimal pl-5 space-y-2">
+                <li>Open your professional Instagram account.</li>
+                <li>Go to <strong>Settings and activity</strong> → <a href="https://www.instagram.com/accounts/messages_and_story_replies/" target="_blank" rel="noopener noreferrer" class="font-semibold text-brand-700 underline underline-offset-2">Messages and story replies ↗</a> → <strong>Message controls</strong>.</li>
+                <li>Under <strong>Connected tools</strong>, turn on <strong>Allow access to messages</strong>. Use the Instagram mobile app if this switch is unavailable on the web.</li>
+            </ol>
+        </section>
+
+        <section class="rounded-xl p-3.5 bg-stone-50 border border-stone-200">
+            <h3 class="font-semibold text-stone-900">Back in your inbox</h3>
+            <p class="mt-1">Click <strong>Sync Chat</strong> again. Your available old chats will import in the background, which may take a few minutes.</p>
+            {% if request.workspace_membership.effective_permissions.manage_social_accounts %}
+            <p class="mt-2">Still having trouble? <a href="{% url 'social_accounts:list' workspace_id=workspace.id %}" class="font-semibold text-brand-700 underline underline-offset-2">Manage connected channels</a> and reconnect the affected account with messaging permission.</p>
+            {% else %}
+            <p class="mt-2">Still having trouble? Ask your workspace admin to reconnect the affected account with messaging permission.</p>
+            {% endif %}
+        </section>
+    </div>
+</dialog>

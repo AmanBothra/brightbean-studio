@@ -91,7 +91,13 @@ def reply_eligibility(message, *, origin=PROGRAMMATIC, actor=None, credentials=N
     for candidate in candidates:
         extra = candidate["extra"] or {}
         raw = extra.get("message") or {}
-        if extra.get("is_echo") or raw.get("is_echo") or extra.get("is_deleted") or raw.get("is_deleted"):
+        if (
+            extra.get("direction") == "outbound"
+            or extra.get("is_echo")
+            or raw.get("is_echo")
+            or extra.get("is_deleted")
+            or raw.get("is_deleted")
+        ):
             continue
         stamp = verified_timestamp(extra, candidate["received_at"])
         if stamp and stamp <= now:

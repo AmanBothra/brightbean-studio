@@ -26,7 +26,7 @@ def test_fetch_insights_safe_skips_invalid_metric_errors():
     values, errors = fetch_insights_safe(
         request,
         platform="Facebook",
-        endpoint="https://graph.facebook.com/v25.0/page-1/insights",
+        endpoint="https://graph.facebook.com/v27.0/page-1/insights",
         access_token="page-token",
         metrics=["bad_metric", "page_media_view"],
     )
@@ -54,7 +54,7 @@ def test_fetch_insights_safe_reraises_permission_errors():
         fetch_insights_safe(
             request,
             platform="Facebook",
-            endpoint="https://graph.facebook.com/v25.0/page-1/insights",
+            endpoint="https://graph.facebook.com/v27.0/page-1/insights",
             access_token="page-token",
             metrics=["page_media_view"],
         )

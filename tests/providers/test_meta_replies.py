@@ -35,7 +35,7 @@ def test_facebook_comment_reply_posts_to_the_comment_edge():
     assert result.platform_message_id == "reply-1"
     provider._request.assert_called_once_with(
         "POST",
-        "https://graph.facebook.com/v25.0/comment-9/comments",
+        "https://graph.facebook.com/v27.0/comment-9/comments",
         access_token="page-token",
         json={"message": "Thanks!"},
     )
@@ -50,7 +50,7 @@ def test_instagram_comment_reply_posts_to_the_replies_edge():
     assert result.platform_message_id == "reply-2"
     provider._request.assert_called_once_with(
         "POST",
-        "https://graph.facebook.com/v25.0/comment-9/replies",
+        "https://graph.facebook.com/v27.0/comment-9/replies",
         access_token="token",
         json={"message": "Thanks!"},
     )
@@ -64,7 +64,7 @@ def test_instagram_login_comment_reply_uses_the_instagram_graph_host():
 
     provider._request.assert_called_once_with(
         "POST",
-        "https://graph.instagram.com/v25.0/comment-9/replies",
+        "https://graph.instagram.com/v27.0/comment-9/replies",
         access_token="token",
         json={"message": "Thanks!"},
     )
@@ -87,7 +87,7 @@ def test_facebook_dm_reply_uses_send_api_with_psid_recipient():
     assert result.platform_message_id == "mid.1"
     provider._request.assert_called_once_with(
         "POST",
-        "https://graph.facebook.com/v25.0/page-1/messages",
+        "https://graph.facebook.com/v27.0/page-1/messages",
         access_token="page-token",
         json={
             "recipient": {"id": "psid-7"},
@@ -152,7 +152,7 @@ def test_instagram_via_facebook_sends_to_the_linked_page():
 
     assert result.platform_message_id == "mid.out"
     call = provider._request.call_args
-    assert call.args == ("POST", "https://graph.facebook.com/v25.0/page-77/messages")
+    assert call.args == ("POST", "https://graph.facebook.com/v27.0/page-77/messages")
     assert call.kwargs["json"]["recipient"] == {"id": "igsid-2"}
     assert call.kwargs["access_token"] == "page-token"
 
@@ -174,7 +174,7 @@ def test_instagram_login_dm_reply_addresses_me_on_the_instagram_host():
     provider.reply_to_message("token", "mid.in", "Hi", extra={"sender_id": "igsid-2"}, human_agent=True)
 
     args = provider._request.call_args
-    assert args.args == ("POST", "https://graph.instagram.com/v25.0/me/messages")
+    assert args.args == ("POST", "https://graph.instagram.com/v27.0/me/messages")
     assert args.kwargs["json"]["tag"] == "HUMAN_AGENT"
 
 
@@ -197,16 +197,21 @@ def test_facebook_subscribes_page_to_feed_mention_and_messages():
         side_effect=[
             _resp({"data": []}),
             _resp({"success": True}),
-            _resp({"data": [{"id": "id", "subscribed_fields": ["feed", "mention", "messages"]}]}),
+            _resp({"data": [{"id": "id", "subscribed_fields": ["feed", "mention", "messages", "message_echoes"]}]}),
         ]
     )
 
     assert provider.subscribe_webhooks("page-token", "page-1") is True
     assert provider._request.call_count == 3
     call = provider._request.call_args_list[1]
-    assert call.args == ("POST", "https://graph.facebook.com/v25.0/page-1/subscribed_apps")
+    assert call.args == ("POST", "https://graph.facebook.com/v27.0/page-1/subscribed_apps")
     assert call.kwargs["access_token"] == "page-token"
-    assert set(call.kwargs["params"]["subscribed_fields"].split(",")) == {"feed", "mention", "messages"}
+    assert set(call.kwargs["params"]["subscribed_fields"].split(",")) == {
+        "feed",
+        "mention",
+        "messages",
+        "message_echoes",
+    }
 
 
 def test_facebook_unsubscribe_deletes_the_subscription():
@@ -216,7 +221,7 @@ def test_facebook_unsubscribe_deletes_the_subscription():
     assert provider.unsubscribe_webhooks("page-token", "page-1") is True
     provider._request.assert_called_once_with(
         "DELETE",
-        "https://graph.facebook.com/v25.0/page-1/subscribed_apps",
+        "https://graph.facebook.com/v27.0/page-1/subscribed_apps",
         access_token="page-token",
     )
 
@@ -235,7 +240,7 @@ def test_instagram_subscribes_through_the_linked_page():
     assert provider.subscribe_webhooks("page-token", "page-77") is True
     provider._request.assert_called_once_with(
         "POST",
-        "https://graph.facebook.com/v25.0/page-77/subscribed_apps",
+        "https://graph.facebook.com/v27.0/page-77/subscribed_apps",
         access_token="page-token",
         params={"subscribed_fields": "comments,mentions"},
     )
@@ -248,7 +253,7 @@ def test_instagram_login_subscribes_the_account_itself():
     assert provider.subscribe_webhooks("token", "ignored-17") is True
     provider._request.assert_called_once_with(
         "POST",
-        "https://graph.instagram.com/v25.0/me/subscribed_apps",
+        "https://graph.instagram.com/v27.0/me/subscribed_apps",
         access_token="token",
         params={"subscribed_fields": "comments,messages"},
     )
@@ -333,8 +338,8 @@ def test_send_payload_only_carries_a_tag_when_asked():
 @pytest.mark.parametrize(
     "provider_cls,host",
     [
-        (InstagramProvider, "https://graph.facebook.com/v25.0"),
-        (InstagramLoginProvider, "https://graph.instagram.com/v25.0"),
+        (InstagramProvider, "https://graph.facebook.com/v27.0"),
+        (InstagramLoginProvider, "https://graph.instagram.com/v27.0"),
     ],
 )
 def test_caption_mention_is_answered_on_the_media_comments_edge(provider_cls, host):
@@ -350,8 +355,8 @@ def test_caption_mention_is_answered_on_the_media_comments_edge(provider_cls, ho
 @pytest.mark.parametrize(
     "provider_cls,host",
     [
-        (InstagramProvider, "https://graph.facebook.com/v25.0"),
-        (InstagramLoginProvider, "https://graph.instagram.com/v25.0"),
+        (InstagramProvider, "https://graph.facebook.com/v27.0"),
+        (InstagramLoginProvider, "https://graph.instagram.com/v27.0"),
     ],
 )
 def test_comment_mention_still_uses_the_replies_edge(provider_cls, host):
@@ -366,16 +371,21 @@ def test_comment_mention_still_uses_the_replies_edge(provider_cls, host):
 # ------------------------------------------- the account's own messages
 
 
-def test_facebook_polling_skips_the_pages_own_replies():
-    """A conversation holds both sides; our sent replies must not come back.
-
-    Once the Send API call works, the next poll returns the Page's own message
-    and would create it as a fresh inbound DM, re-notifying the team.
-    """
+def test_facebook_polling_imports_the_pages_own_replies_as_outbound():
+    """Import both sides under the customer's PSID."""
     provider = FacebookProvider({**CREDS, "page_id": "page-1"})
     provider._request = MagicMock(
         side_effect=[
-            _resp({"data": [{"id": "convo-1"}]}),
+            _resp(
+                {
+                    "data": [
+                        {
+                            "id": "convo-1",
+                            "participants": {"data": [{"id": "page-1"}, {"id": "psid-7", "name": "Marta"}]},
+                        }
+                    ]
+                }
+            ),
             _resp(
                 {
                     "data": [
@@ -399,75 +409,88 @@ def test_facebook_polling_skips_the_pages_own_replies():
 
     messages = provider.get_messages("page-token")
 
-    assert [m.platform_message_id for m in messages] == ["mid.customer"]
+    assert [m.platform_message_id for m in messages] == ["mid.customer", "mid.ours"]
+    assert messages[1].extra["direction"] == "outbound"
+    assert messages[1].extra["recipient_id"] == "psid-7"
+    assert messages[1].sender_id == "psid-7"
+    assert provider._request.call_args_list[0].kwargs["params"]["platform"] == "messenger"
 
 
-def test_instagram_login_polling_skips_the_accounts_own_replies():
+def test_instagram_login_polling_imports_both_sides_and_pages():
     provider = InstagramLoginProvider({**CREDS, "ig_user_id": "ig-self"})
     provider._request = MagicMock(
-        return_value=_resp(
-            {
-                "data": [
-                    {
-                        "id": "convo-1",
-                        "messages": {
-                            "data": [
-                                {
-                                    "id": "mid.customer",
-                                    "message": "Hi",
-                                    "from": {"id": "igsid-2", "username": "curious"},
-                                    "created_time": "2026-08-01T10:00:00+0000",
-                                },
-                                {
-                                    "id": "mid.ours",
-                                    "message": "Hello!",
-                                    "from": {"id": "ig-self", "username": "northlight"},
-                                    "created_time": "2026-08-01T10:05:00+0000",
-                                },
-                            ]
-                        },
-                    }
-                ]
-            }
-        )
+        side_effect=[
+            _resp({"data": [{"id": "convo-1"}], "paging": {"next": "unused", "cursors": {"after": "c2"}}}),
+            _resp(
+                {
+                    "data": [
+                        {
+                            "id": "mid.customer",
+                            "message": "Hi",
+                            "from": {"id": "igsid-2", "username": "curious"},
+                            "created_time": "2026-08-01T10:00:00+0000",
+                        }
+                    ],
+                    "paging": {"next": "unused", "cursors": {"after": "m2"}},
+                }
+            ),
+            _resp(
+                {
+                    "data": [
+                        {
+                            "id": "mid.ours",
+                            "message": "Hello!",
+                            "from": {"id": "ig-self"},
+                            "to": {"data": [{"id": "igsid-2", "username": "curious"}]},
+                            "created_time": "2026-08-01T10:05:00+0000",
+                        }
+                    ]
+                }
+            ),
+            _resp({"data": [{"id": "convo-2"}]}),
+            _resp(
+                {
+                    "data": [
+                        {
+                            "id": "mid.other",
+                            "message": "Hi",
+                            "from": {"id": "igsid-3"},
+                            "created_time": "2026-08-01T10:00:00+0000",
+                        }
+                    ]
+                }
+            ),
+        ]
     )
-
-    # get_messages polls DMs and comments; this test is about the DM half, and
-    # the shared _request mock would otherwise feed the conversations payload to
-    # the comment half too.
     provider._fetch_media_comments = MagicMock(return_value=[])
-
     messages = provider.get_messages("token")
-
-    assert [m.platform_message_id for m in messages] == ["mid.customer"]
+    assert [m.platform_message_id for m in messages] == ["mid.customer", "mid.ours", "mid.other"]
+    assert messages[1].sender_id == "igsid-2"
+    assert messages[1].extra["direction"] == "outbound"
+    assert provider._request.call_args_list[2].kwargs["params"]["after"] == "m2"
+    assert provider._request.call_args_list[3].kwargs["params"]["after"] == "c2"
 
 
 def test_instagram_login_without_its_own_id_keeps_every_message():
-    """Filtering must not silently drop inbound mail when the ID is unknown."""
     provider = InstagramLoginProvider(CREDS)
     provider._request = MagicMock(
-        return_value=_resp(
-            {
-                "data": [
-                    {
-                        "id": "convo-1",
-                        "messages": {
-                            "data": [
-                                {
-                                    "id": "mid.customer",
-                                    "message": "Hi",
-                                    "from": {"id": "igsid-2", "username": "curious"},
-                                    "created_time": "2026-08-01T10:00:00+0000",
-                                }
-                            ]
-                        },
-                    }
-                ]
-            }
-        )
+        side_effect=[
+            _resp({"data": [{"id": "convo-1"}]}),
+            _resp(
+                {
+                    "data": [
+                        {
+                            "id": "mid.customer",
+                            "message": "Hi",
+                            "from": {"id": "igsid-2", "username": "curious"},
+                            "created_time": "2026-08-01T10:00:00+0000",
+                        }
+                    ]
+                }
+            ),
+        ]
     )
     provider._fetch_media_comments = MagicMock(return_value=[])
-
     assert len(provider.get_messages("token")) == 1
 
 
@@ -519,7 +542,7 @@ def test_granted_scopes_inspect_the_token_not_me_permissions():
     assert provider.get_granted_scopes("page-token") == {"pages_show_list", "pages_manage_posts"}
     provider._request.assert_called_once_with(
         "GET",
-        "https://graph.facebook.com/v25.0/debug_token",
+        "https://graph.facebook.com/v27.0/debug_token",
         params={"input_token": "page-token", "access_token": "id|secret"},
     )
 

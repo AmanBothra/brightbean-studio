@@ -1,13 +1,12 @@
 """Group DMs into one conversation per customer.
 
-BrightBean stores one InboxMessage per inbound platform message. For DMs the
+Mento Social stores one InboxMessage per platform message. For DMs the
 feed shows one row per conversation, keyed by (social_account, sender_handle):
 every DM ingestion path (webhook and poll) stores the customer's page-scoped id
 (PSID / IGSID) there, and those ids are only unique per account, so the same
 person on a Facebook Page and its Instagram account stays two conversations.
-The business's own messages are never stored as InboxMessage (echoes and
-own-sender messages are dropped at ingestion); our replies are InboxReply rows
-on one of the customer's messages, so they belong to the customer's thread.
+Meta outbound messages use the customer's peer ID with an outbound marker.
+Replies sent in Mento Social also have InboxReply rows, which retain their author.
 
 Rows without a usable handle stand alone: a blank handle, and the Page's own
 id on outbound messages Facebook polling imported before it skipped them.
@@ -116,7 +115,7 @@ def dm_conversation_filter(selected) -> Q:
 
 
 def dm_thread_queryset(message: InboxMessage):
-    """All inbound DMs in the same conversation as ``message``, oldest first.
+    """All DMs in the same conversation as ``message``, oldest first.
 
     Ordered like ``collapse_dm_conversations`` picks the newest (``received_at``,
     then pk), so the last row here is the one the feed shows.
@@ -135,11 +134,11 @@ def dm_thread_queryset(message: InboxMessage):
 
 
 def build_dm_conversation_thread(message: InboxMessage):
-    """Chronological customer messages + our replies/notes for a DM conversation.
+    """Chronological DM messages, replies and notes for a conversation.
 
-    Returns ``(thread, draft_replies, inbound)``: ``thread`` is a list of
-    ``(kind, obj, timestamp)`` where kind is ``inbound`` | ``reply`` | ``note``,
-    and ``inbound`` is the customer's messages, oldest first.
+    Returns ``(thread, draft_replies, messages)``: ``thread`` is a list of
+    ``(kind, obj, timestamp)`` where kind is inbound, outbound, reply or note.
+    Messages are ordered oldest first.
     """
     inbound = list(dm_thread_queryset(message))
     inbound_ids = [m.id for m in inbound]
@@ -152,8 +151,18 @@ def build_dm_conversation_thread(message: InboxMessage):
     sent_replies = [r for r in replies if r.status == InboxReply.Status.SENT]
     draft_replies = [r for r in replies if r.status != InboxReply.Status.SENT]
 
-    thread = [("inbound", m, m.received_at) for m in inbound]
-    thread += [("reply", r, r.sent_at or r.created_at) for r in sent_replies]
+    mirrored = {m.platform_message_id for m in inbound if m.extra.get("direction") == "outbound"}
+    # Keep the platform timestamp, attachments and deletion state for synced messages.
+    # The matching local reply remains available to attribute the sender.
+    replies_by_id = {r.platform_reply_id: r for r in sent_replies if r.platform_reply_id}
+    thread = []
+    for m in inbound:
+        if m.extra.get("direction") == "outbound":
+            m.local_reply = replies_by_id.get(m.platform_message_id)
+            thread.append(("outbound", m, m.received_at))
+        else:
+            thread.append(("inbound", m, m.received_at))
+    thread += [("reply", r, r.sent_at or r.created_at) for r in sent_replies if r.platform_reply_id not in mirrored]
     thread += [("note", n, n.created_at) for n in notes]
     thread.sort(key=lambda x: x[2])
     return thread, draft_replies, inbound
@@ -162,6 +171,9 @@ def build_dm_conversation_thread(message: InboxMessage):
 def _dm_thread_sender(kind, obj):
     if kind == "inbound":
         return (kind,)
+    if kind == "outbound":
+        reply = getattr(obj, "local_reply", None)
+        return ("reply", reply.author_id if reply else None)
     return (kind, obj.author_id)
 
 
@@ -199,7 +211,8 @@ def dm_item_starts_group(message: InboxMessage, kind: str, obj) -> bool:
     before = []
     customer = inbound.filter(received_at__lte=at).order_by("-received_at", "-pk").first()
     if customer:
-        before.append(("inbound", customer, customer.received_at))
+        customer_kind = "outbound" if customer.extra.get("direction") == "outbound" else "inbound"
+        before.append((customer_kind, customer, customer.received_at))
     reply = (
         InboxReply.objects.filter(inbox_message__in=inbound.values("pk"), status=InboxReply.Status.SENT)
         .exclude(pk=obj.pk)
@@ -251,3 +264,16 @@ def sync_dm_thread_status(message: InboxMessage, status: str) -> int:
     if message.message_type != DM:
         return 0
     return dm_thread_queryset(message).exclude(status=status).update(status=status)
+
+
+def inherit_outbound_status(message: InboxMessage) -> None:
+    """Sent chats retain the customer's queue status and identity."""
+    previous = dm_thread_queryset(message).exclude(pk=message.pk).order_by("-received_at", "-pk").first()
+    message.status = (
+        previous.status
+        if previous and previous.status != InboxMessage.Status.UNREAD
+        else (InboxMessage.Status.OPEN if previous else InboxMessage.Status.RESOLVED)
+    )
+    if previous and message.sender_name == message.sender_handle:
+        message.sender_name = previous.sender_name
+    message.save(update_fields=["status", "sender_name"])

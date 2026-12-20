@@ -21,6 +21,7 @@ from urllib.parse import urlencode
 from .base import SocialProvider
 from .exceptions import APIError, OAuthError, ProviderError, PublishError
 from .instagram_publish import ai_disclosure_fields, collaborator_fields, reel_cover_fields
+from .meta_api import META_GRAPH_API_VERSION
 from .meta_comments import (
     fetch_instagram_comments,
     find_own_instagram_comment,
@@ -28,8 +29,9 @@ from .meta_comments import (
 )
 from .meta_insights import fetch_insights_safe
 from .meta_messaging import (
+    MetaMessageBatch,
     build_send_payload,
-    dm_extra,
+    fetch_meta_page_messages,
     require_message_id,
     resolve_recipient_id,
     validate_instagram_text,
@@ -55,7 +57,7 @@ logger = logging.getLogger(__name__)
 AUTH_URL = "https://www.instagram.com/oauth/authorize"
 TOKEN_URL = "https://api.instagram.com/oauth/access_token"
 GRAPH_HOST = "https://graph.instagram.com"
-API_BASE = f"{GRAPH_HOST}/v25.0"
+API_BASE = f"{GRAPH_HOST}/{META_GRAPH_API_VERSION}"
 # Subscribed on the Instagram account itself — this flow has no Facebook Page.
 INSTAGRAM_LOGIN_WEBHOOK_FIELDS = ["comments", "messages"]
 INSTAGRAM_ACCOUNT_INSIGHTS = [
@@ -560,17 +562,20 @@ class InstagramLoginProvider(SocialProvider):
         of them must still get the half it can read. Only a poll that produced
         nothing at all reports failure upward.
         """
-        messages: list[InboxMessage] = []
+        messages = MetaMessageBatch()
         failures: list[Exception] = []
 
         for label, fetch in (("DM", self._fetch_direct_messages), ("comment", self._fetch_media_comments)):
             try:
-                messages.extend(fetch(access_token, since))
+                batch = fetch(access_token, since)
+                messages.extend(batch)
+                if isinstance(batch, MetaMessageBatch):
+                    messages.poll_state = batch.poll_state
             except Exception as exc:
                 failures.append(exc)
                 logger.warning("Instagram Login %s poll failed: error_type=%s", label, type(exc).__name__)
 
-        if failures and not messages:
+        if failures and not messages and messages.poll_state is None:
             raise failures[0]
         return messages
 
@@ -593,43 +598,16 @@ class InstagramLoginProvider(SocialProvider):
         )
 
     def _fetch_direct_messages(self, access_token: str, since: datetime | None = None) -> list[InboxMessage]:
-        params: dict = {"fields": "id,participants,messages{id,message,from,created_time,attachments}"}
-        if since:
-            params["since"] = int(since.timestamp())
-
-        resp = self._request(
-            "GET",
-            f"{API_BASE}/me/conversations",
+        owner_id = self.credentials.get("ig_user_id")
+        return fetch_meta_page_messages(
+            self._request,
+            base_url=API_BASE,
+            page_id=owner_id or "me",
+            owner_id=owner_id,
             access_token=access_token,
-            params=params,
+            since=since,
+            poll_state=self.credentials.get("meta_dm_poll_state"),
         )
-        conversations = resp.json().get("data", [])
-
-        own_id = str(self.credentials.get("ig_user_id", ""))
-
-        messages: list[InboxMessage] = []
-        for convo in conversations:
-            for msg in convo.get("messages", {}).get("data", []):
-                sender = msg.get("from", {})
-                sender_id = str(sender.get("id", ""))
-                # A conversation contains both sides. Without this the account's
-                # own replies come back on the next poll as fresh inbound DMs,
-                # re-notifying the team and restarting their SLA clock.
-                if own_id and sender_id == own_id:
-                    continue
-                messages.append(
-                    InboxMessage(
-                        platform_message_id=msg["id"],
-                        sender_id=sender_id,
-                        sender_name=sender.get("name", sender.get("username", "")),
-                        text=msg.get("message", ""),
-                        timestamp=datetime.fromisoformat(msg["created_time"].replace("+0000", "+00:00")),
-                        message_type="dm",
-                        # sender_id is the IGSID the messaging endpoint replies to.
-                        extra=dm_extra(msg, sender_id=sender_id, conversation_id=convo["id"]),
-                    )
-                )
-        return messages
 
     def reply_to_message(
         self,

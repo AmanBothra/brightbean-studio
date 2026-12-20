@@ -3,9 +3,9 @@
 import httpx
 import pytest
 
-from providers.meta_messaging import DM_REQUEST_TIMEOUT_SECONDS, fetch_instagram_page_messages
+from providers.meta_messaging import DM_REQUEST_TIMEOUT_SECONDS, fetch_meta_page_messages
 
-BASE = "https://graph.facebook.com/v25.0"
+BASE = "https://graph.facebook.com/v27.0"
 T0 = "2026-11-10T10:00:00+0000"
 T1 = "2026-11-18T20:59:00+0000"
 
@@ -42,8 +42,13 @@ class FakeGraph:
         return [url.rsplit("/", 2)[-2] for url, _ in self.calls if url.endswith("/messages")]
 
 
+@pytest.fixture(autouse=True)
+def fast_poll(monkeypatch):
+    monkeypatch.setattr("providers.meta_messaging.DM_REQUEST_INTERVAL_SECONDS", 0)
+
+
 def _walk(request, poll_state=None):
-    return fetch_instagram_page_messages(
+    return fetch_meta_page_messages(
         request,
         base_url=BASE,
         page_id="page",
@@ -143,3 +148,67 @@ def test_a_finished_walk_only_checks_recent_chats_next_time():
 
     assert len(graph.calls) == 1  # the recent-chats list, no history walk
     assert list(second) == []
+
+
+def test_conversation_calls_are_paced(monkeypatch):
+    from providers import meta_messaging
+
+    now = [0.0]
+    waits = []
+
+    def sleep(delay):
+        waits.append(delay)
+        now[0] += delay
+
+    monkeypatch.setattr(meta_messaging, "DM_REQUEST_INTERVAL_SECONDS", 0.5)
+    monkeypatch.setattr(meta_messaging.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(meta_messaging.time, "sleep", sleep)
+    batch = _walk(FakeGraph())
+    assert len(batch) == 3
+    assert waits == [0.5, 0.5, 0.5]
+
+
+def test_recent_updates_continue_on_later_conversation_pages():
+    from unittest.mock import MagicMock
+
+    def graph(method, url, **kwargs):
+        if url.endswith("/conversations"):
+            if kwargs["params"].get("after") == "overflow":
+                body = {"data": [{"id": "new-older", "updated_time": T1}]}
+            else:
+                body = {
+                    "data": [{"id": "newest", "updated_time": T1}],
+                    "paging": {"next": "unused", "cursors": {"after": "overflow"}},
+                }
+        else:
+            cid = url.rsplit("/", 2)[-2]
+            body = {"data": [{"id": cid, "from": {"id": "peer"}, "created_time": T1}]}
+        return httpx.Response(200, json=body, request=httpx.Request(method, url))
+
+    state = {"page_id": "page", "owner_id": "owner", "recent_watermark": T0}
+    batch = _walk(MagicMock(side_effect=graph), poll_state=state)
+    assert {message.platform_message_id for message in batch} == {"newest", "new-older"}
+
+
+def test_unavailable_older_messages_do_not_block_remaining_chats():
+    from providers.exceptions import APIError
+
+    graph = FakeGraph()
+    request = graph.__call__
+
+    def history(method, url, **kwargs):
+        if url.endswith("/c1/messages"):
+            if kwargs["params"].get("after"):
+                raise APIError(
+                    "Older message unavailable",
+                    status_code=400,
+                    raw_response={"error": {"message": "The message has been deleted."}},
+                )
+            payload = request(method, url, **kwargs).json()
+            payload["paging"] = {"next": "unused", "cursors": {"after": "old"}}
+            return httpx.Response(200, json=payload, request=httpx.Request(method, url))
+        return request(method, url, **kwargs)
+
+    batch = _walk(history)
+    assert [message.platform_message_id for message in batch] == ["m-c1", "m-c2", "m-c3"]
+    assert not batch.poll_state["conversations"]

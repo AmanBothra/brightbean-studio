@@ -15,6 +15,7 @@ from .base import SocialProvider
 from .exceptions import APIError, MessagingError, OAuthError, ProviderError, PublishError, WebhookChannelError
 from .instagram_publish import ai_disclosure_fields, collaborator_fields, reel_cover_fields
 from .meta_accounts import fetch_me_accounts, page_can_publish
+from .meta_api import META_GRAPH_API_VERSION
 from .meta_comments import (
     fetch_instagram_comments,
     find_own_instagram_comment,
@@ -22,10 +23,10 @@ from .meta_comments import (
 )
 from .meta_insights import fetch_insights_safe
 from .meta_messaging import (
-    InstagramMessageBatch,
+    MetaMessageBatch,
     build_send_payload,
     enabled,
-    fetch_instagram_page_messages,
+    fetch_meta_page_messages,
     merge_page_message_subscription,
     meta_subscription_needs_reconnect,
     require_message_id,
@@ -51,8 +52,8 @@ from .types import (
 
 logger = logging.getLogger(__name__)
 
-BASE_URL = "https://graph.facebook.com/v25.0"
-OAUTH_URL = "https://www.facebook.com/v25.0/dialog/oauth"
+BASE_URL = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
+OAUTH_URL = f"https://www.facebook.com/{META_GRAPH_API_VERSION}/dialog/oauth"
 TOKEN_URL = f"{BASE_URL}/oauth/access_token"
 # Subscribed on the Instagram user, NOT on the linked Facebook Page. These are
 # fields of Meta's *Instagram* webhook object; a Page accepts only its own
@@ -97,7 +98,7 @@ CONTAINER_POLL_TIMEOUT = 120  # seconds
 
 
 class InstagramProvider(SocialProvider):
-    """Instagram Graph API provider (via Facebook Graph API v25.0)."""
+    """Instagram Graph API provider (via Facebook Graph API v27.0)."""
 
     # Publishes from hosted URLs only — the platform fetches the media
     # itself, so ``PublishContent.media_files`` is never read and the engine
@@ -274,7 +275,7 @@ class InstagramProvider(SocialProvider):
         """Fetch linked Instagram Business accounts for Facebook-login OAuth.
 
         The user authenticates through Facebook, but the connected account in
-        Brightbean should be the Instagram Business account selected from the
+        Mento Social should be the Instagram Business account selected from the
         Facebook Pages the user manages.
         """
         raw_pages = fetch_me_accounts(
@@ -592,13 +593,13 @@ class InstagramProvider(SocialProvider):
     # ------------------------------------------------------------------
 
     def get_messages(self, access_token: str, since: datetime | None = None) -> list[InboxMessage]:
-        messages = InstagramMessageBatch()
+        messages = MetaMessageBatch()
         failures = []
         for label, fetch in (("comment", self._fetch_media_comments), ("DM", self._fetch_direct_messages)):
             try:
                 batch = fetch(access_token, since)
                 messages.extend(batch)
-                if isinstance(batch, InstagramMessageBatch):
+                if isinstance(batch, MetaMessageBatch):
                     messages.poll_state = batch.poll_state
             except Exception as exc:
                 failures.append(exc)
@@ -614,14 +615,14 @@ class InstagramProvider(SocialProvider):
             return []
         if "instagram_manage_messages" in self.credentials.get("missing_scopes", []):
             return []
-        return fetch_instagram_page_messages(
+        return fetch_meta_page_messages(
             self._request,
             base_url=BASE_URL,
             page_id=page_id,
             owner_id=self.credentials.get("ig_user_id"),
             access_token=access_token,
             since=since,
-            poll_state=self.credentials.get("instagram_dm_poll_state"),
+            poll_state=self.credentials.get("meta_dm_poll_state"),
         )
 
     def reply_to_message(

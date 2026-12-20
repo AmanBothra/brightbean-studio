@@ -23,11 +23,41 @@
         pin(document.getElementById(SCROLLER));
     }
 
+    // A newly received customer DM can reopen the reply window. Update only
+    // the eligibility controls so the user's draft and mode are retained.
+    document.addEventListener('inboxReplyEligibility', function (evt) {
+        var details = evt.detail || {};
+        var composer = document.querySelector('[data-inbox-reply-message-id]');
+        if (!composer || composer.dataset.inboxReplyMessageId !== details.messageId) return;
+        var send = composer.querySelector('[data-inbox-send-reply]');
+        var notice = composer.querySelector('[data-inbox-reply-window]');
+        if (!send || !notice) return;
+        send.disabled = !details.canSend;
+        notice.hidden = details.canSend && !details.humanAgent;
+        notice.textContent = !details.canSend ? details.reason + ' You can still save a draft.' :
+            (details.humanAgent ? 'Human support reply: review the message before sending. This reply uses your app’s approved seven-day Human Agent access.' : '');
+    });
+
+    document.addEventListener('htmx:beforeSwap', function (evt) {
+        var target = evt.detail && evt.detail.target;
+        if (!target || target.id !== 'inbox-thread' || !target.hasAttribute('hx-get')) return;
+        var scroller = target.closest('#' + SCROLLER);
+        if (scroller && !scroller.dataset.pinned) {
+            scroller.dataset.refreshScroll = scroller.scrollTop;
+        }
+    });
+
     document.addEventListener('htmx:afterSettle', function (evt) {
         var target = evt.detail && evt.detail.target;
         if (!target || typeof target.closest !== 'function') return;
         if (target.closest('#inbox-detail-panel') || target.querySelector('#' + SCROLLER)) {
-            pinCurrent();
+            var scroller = document.getElementById(SCROLLER);
+            if (scroller && scroller.dataset.refreshScroll !== undefined) {
+                scroller.scrollTop = Number(scroller.dataset.refreshScroll);
+                delete scroller.dataset.refreshScroll;
+            } else {
+                pinCurrent();
+            }
         }
     });
 

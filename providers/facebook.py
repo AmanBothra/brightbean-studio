@@ -9,11 +9,13 @@ from urllib.parse import urlencode, urlparse
 from .base import SocialProvider
 from .exceptions import APIError, OAuthError, ProviderError, PublishError
 from .meta_accounts import fetch_me_accounts, page_can_publish
+from .meta_api import META_GRAPH_API_VERSION
 from .meta_comments import parse_graph_time
 from .meta_insights import fetch_insights_safe, parse_insights_response
 from .meta_messaging import (
+    MetaMessageBatch,
     build_send_payload,
-    dm_extra,
+    fetch_meta_page_messages,
     merge_page_message_subscription,
     require_message_id,
     resolve_recipient_id,
@@ -37,15 +39,15 @@ from .types import (
 
 logger = logging.getLogger(__name__)
 
-BASE_URL = "https://graph.facebook.com/v25.0"
-OAUTH_URL = "https://www.facebook.com/v25.0/dialog/oauth"
+BASE_URL = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
+OAUTH_URL = f"https://www.facebook.com/{META_GRAPH_API_VERSION}/dialog/oauth"
 TOKEN_URL = f"{BASE_URL}/oauth/access_token"
 # Webhook fields we subscribe a connected Page to. ``feed`` carries comments on
 # the Page's posts, ``mention`` carries mentions of the Page, ``messages``
 # carries Messenger conversations. Webhooks are the low-latency route; the
 # ``get_messages`` poll is the backstop that keeps comments arriving when the
 # subscription is missing or Meta stops delivering.
-FACEBOOK_WEBHOOK_FIELDS = ["feed", "mention", "messages"]
+FACEBOOK_WEBHOOK_FIELDS = ["feed", "mention", "messages", "message_echoes"]
 FACEBOOK_PAGE_INSIGHTS = [
     "page_media_view",
     "page_total_media_view_unique",
@@ -97,7 +99,7 @@ FACEBOOK_MAX_ATTACHED_MEDIA = 10
 
 
 class FacebookProvider(SocialProvider):
-    """Facebook Graph API v25.0 provider."""
+    """Facebook Graph API v27.0 provider."""
 
     # Publishes from hosted URLs only — the platform fetches the media
     # itself, so ``PublishContent.media_files`` is never read and the engine
@@ -857,66 +859,39 @@ class FacebookProvider(SocialProvider):
         permission must not blank the other — a single raise here would abort
         the whole account's sync in ``InboxSyncEngine._sync_account``.
         """
-        messages: list[InboxMessage] = []
+        messages = MetaMessageBatch()
         failures: list[Exception] = []
 
         for label, fetch in (("DM", self._fetch_direct_messages), ("comment", self._fetch_post_comments)):
             try:
-                messages.extend(fetch(access_token, since))
+                batch = fetch(access_token, since)
+                messages.extend(batch)
+                if isinstance(batch, MetaMessageBatch):
+                    messages.poll_state = batch.poll_state
             except Exception as exc:
                 failures.append(exc)
                 logger.warning("Facebook %s poll failed: error_type=%s", label, type(exc).__name__)
 
         # Nothing came back at all: surface the first error so the sync engine
         # logs a real cause instead of silently recording an empty poll.
-        if failures and not messages:
+        if failures and not messages and messages.poll_state is None:
             raise failures[0]
         return messages
 
     def _fetch_direct_messages(self, access_token: str, since: datetime | None = None) -> list[InboxMessage]:
-        page_id = self.credentials.get("page_id", "me")
-        params: dict = {}
-        if since:
-            params["since"] = int(since.timestamp())
-
-        resp = self._request(
-            "GET",
-            f"{BASE_URL}/{page_id}/conversations",
+        page_id = self.credentials.get("page_id")
+        if not page_id:
+            return []
+        return fetch_meta_page_messages(
+            self._request,
+            base_url=BASE_URL,
+            page_id=page_id,
+            owner_id=page_id,
             access_token=access_token,
-            params=params,
+            since=since,
+            poll_state=self.credentials.get("meta_dm_poll_state"),
+            platform="messenger",
         )
-        conversations = resp.json().get("data", [])
-
-        messages: list[InboxMessage] = []
-        for convo in conversations:
-            convo_id = convo["id"]
-            msg_resp = self._request(
-                "GET",
-                f"{BASE_URL}/{convo_id}/messages",
-                access_token=access_token,
-                params={"fields": "id,message,from,created_time,attachments"},
-            )
-            for msg in msg_resp.json().get("data", []):
-                sender = msg.get("from", {})
-                sender_id = str(sender.get("id", ""))
-                # A conversation contains both sides. Without this the Page's
-                # own replies come back on the next poll as fresh inbound DMs,
-                # re-notifying the team and restarting their SLA clock.
-                if sender_id and sender_id == str(page_id):
-                    continue
-                messages.append(
-                    InboxMessage(
-                        platform_message_id=msg["id"],
-                        sender_id=sender_id,
-                        sender_name=sender.get("name", ""),
-                        text=msg.get("message", ""),
-                        timestamp=datetime.fromisoformat(msg["created_time"].replace("+0000", "+00:00")),
-                        message_type="dm",
-                        # sender_id is the PSID the Send API needs to reply.
-                        extra=dm_extra(msg, sender_id=sender_id, conversation_id=convo_id),
-                    )
-                )
-        return messages
 
     def _fetch_post_comments(self, access_token: str, since: datetime | None = None) -> list[InboxMessage]:
         """Poll comments on the Page's recent posts.

@@ -417,13 +417,33 @@ Facebook and Instagram share the same Meta app credentials. Threads runs on the 
    ```
    These have no fallback: until both are set, Threads shows as **Not Configured** on the connect page. Sending the Facebook App ID to Threads fails with error `4476002`.
 
-### Instagram DMs and reply windows
+### Facebook Messenger and Instagram DMs
 
-Both Instagram connectors receive DMs and supported incoming media in the unified
-inbox and send text replies. The Facebook Login connector uses the selected
+Facebook and both Instagram connectors use Meta Graph API **v27.0**.
+
+The Facebook Page and both Instagram connectors import available conversations and supported
+incoming and sent messages into the unified inbox. The initial history import
+runs in bounded background batches with a saved continuation. The worker polls
+for new activity every five minutes, and configured webhooks deliver updates
+between polls. The **Sync Chat** button starts or resumes a history import for
+the current workspace's connected Facebook Pages and Instagram accounts and shows its last successful
+sync.
+
+Meta limits the historical messages it exposes, including inactive message
+requests. The inbox imports the details Meta returns and retains subsequent
+messages as they arrive. Existing Mento Social replies appear once in the chat
+even when the platform sends an echo.
+
+All three connectors send text replies. The Facebook Login Instagram connector uses the selected
 Page's token and ID for conversations and sending, while incoming webhook entries
 identify the Instagram account. Studio adds `messages` to that Page's existing
 subscription without replacing Facebook feed/mention fields.
+
+Facebook Messenger needs the Page's `MESSAGING` task, a Page access token, and
+`pages_manage_metadata`, `pages_read_engagement`, and `pages_messaging` permissions.
+Configure the Page webhook object's `messages` and `message_echoes` fields in the
+Meta dashboard. For existing connected Pages, refresh the Page subscriptions with
+`python manage.py subscribe_webhooks --platform facebook --retry-failed`.
 
 For Facebook Login Instagram messaging, the login needs `instagram_manage_messages`
 and `pages_manage_metadata`, a linked professional account, and the Page's
@@ -783,7 +803,7 @@ The server is at `{APP_URL}/api/v1/mcp` and supports two authentication modes â€
 **Claude Code, Cursor, custom agents (static API key).** Point the client at the same URL and send an API key as a Bearer token (`Authorization: Bearer bb_studio_...`). For Claude Code:
 
 ```bash
-claude mcp add --transport http brightbean {APP_URL}/api/v1/mcp \
+claude mcp add --transport http mento-social {APP_URL}/api/v1/mcp \
   --header "Authorization: Bearer bb_studio_..."
 ```
 

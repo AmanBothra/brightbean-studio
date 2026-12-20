@@ -1,6 +1,9 @@
 """Views for the Unified Social Inbox (F-3.1)."""
 
+import hashlib
+import json
 import logging
+import math
 import uuid
 
 from django.contrib.auth.decorators import login_required
@@ -8,6 +11,7 @@ from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
@@ -18,6 +22,7 @@ from apps.notifications.engine import notify
 from apps.notifications.models import EventType
 from apps.social_accounts.models import SocialAccount
 from apps.workspaces.models import Workspace
+from providers.meta_messaging import META_DM_PLATFORMS
 
 from . import services as inbox_services
 from .conversations import (
@@ -167,6 +172,69 @@ def _date_filter_value(request, name):
         return None
 
 
+def _meta_chat_accounts(workspace):
+    return list(
+        SocialAccount.objects.filter(
+            workspace=workspace,
+            platform__in=META_DM_PLATFORMS,
+            connection_status=SocialAccount.ConnectionStatus.CONNECTED,
+        ).only(
+            "platform",
+            "account_name",
+            "account_handle",
+            "account_platform_id",
+            "webhook_target_id",
+            "meta_dm_poll_state",
+            "meta_dm_last_synced_at",
+            "inbox_last_polled_at",
+        )
+    )
+
+
+def _chat_sync_context(accounts, *, waiting=False, queued_at=None, error=None):
+    """Present the last successful sync and the current import state independently."""
+    times = [account.meta_dm_last_synced_at for account in accounts]
+    last_synced_at = min(times) if times and all(times) else None
+    failed_accounts = {
+        account.pk
+        for account in accounts
+        if account.inbox_last_polled_at
+        and (not account.meta_dm_last_synced_at or account.inbox_last_polled_at > account.meta_dm_last_synced_at)
+    }
+    pending = any(
+        account.pk not in failed_accounts
+        and (account.meta_dm_poll_state.get("conversations") or account.meta_dm_poll_state.get("conversation_after"))
+        for account in accounts
+    )
+    if waiting:
+        state, message = "syncing", "Syncing chats…"
+    elif pending:
+        state, message = "syncing", "Importing history…"
+    elif error or failed_accounts:
+        state, message = "error", error or "Sync needs attention"
+    elif last_synced_at:
+        state, message = "success", "Chats synced."
+    else:
+        state, message = "idle", "Not synced yet" if accounts else ""
+
+    return {
+        "has_meta_chat_accounts": bool(accounts),
+        "sync_state": state,
+        "sync_message": message,
+        "last_synced_at": last_synced_at,
+        "sync_queued_at": queued_at if state == "syncing" else None,
+        "sync_progress": pending and not waiting and state == "syncing",
+    }
+
+
+def _workspace_sync_task_exists(workspace):
+    from background_task.models import Task
+
+    return Task.objects.filter(
+        task_name="apps.inbox.tasks.sync_workspace_inbox_now", task_params__contains=str(workspace.pk)
+    ).exists()
+
+
 @login_required
 @require_permission("use_inbox")
 def inbox_feed(request, workspace_id):
@@ -271,6 +339,16 @@ def inbox_feed(request, workspace_id):
 
     if request.htmx:
         return render(request, "inbox/partials/_message_list.html", context)
+    chat_accounts = _meta_chat_accounts(workspace)
+    context.update(
+        _chat_sync_context(chat_accounts, waiting=bool(chat_accounts) and _workspace_sync_task_exists(workspace))
+    )
+    context["instagram_linked_pages"] = [
+        account for account in chat_accounts if account.platform == "instagram" and account.webhook_target_id.isdigit()
+    ]
+    context["facebook_chat_pages"] = [
+        account for account in chat_accounts if account.platform == "facebook" and account.account_platform_id.isdigit()
+    ]
     return render(request, "inbox/feed.html", context)
 
 
@@ -289,22 +367,72 @@ def inbox_sync_status(request, workspace_id):
     an ``inboxSynced`` event that reloads the open list; the reload is an HTMX
     request, so it queues no other poll. Ten minutes on, 286 with no event.
     """
-    from background_task.models import Task
-
     workspace = _get_workspace(request, workspace_id)
     try:
         queued_at = float(request.GET.get("since", ""))
     except ValueError:
         queued_at = 0.0
-    if timezone.now().timestamp() - queued_at > _OPEN_SYNC_WATCH_SECONDS:
-        return HttpResponse(status=286)
-    if Task.objects.filter(
-        task_name="apps.inbox.tasks.sync_workspace_inbox_now", task_params__contains=str(workspace.id)
-    ).exists():
+    if not math.isfinite(queued_at):
+        queued_at = 0.0
+
+    manual = request.GET.get("manual") == "1"
+    monitor = request.GET.get("monitor") == "1"
+    watch_history = manual and request.GET.get("progress") == "1" and queued_at > 0
+    waiting = _workspace_sync_task_exists(workspace)
+
+    if not manual and not monitor:
+        if timezone.now().timestamp() - queued_at > _OPEN_SYNC_WATCH_SECONDS:
+            return HttpResponse(status=286)
+        if waiting:
+            return HttpResponse(status=204)
+        response = HttpResponse(status=286)
+        response["HX-Trigger"] = "inboxSynced"
+        return response
+
+    accounts = _meta_chat_accounts(workspace)
+    # Keep watching a long-running queued job instead of claiming it finished.
+    if manual and waiting and not watch_history and timezone.now().timestamp() - queued_at <= _OPEN_SYNC_WATCH_SECONDS:
         return HttpResponse(status=204)
-    response = HttpResponse(status=286)
-    response["HX-Trigger"] = "inboxSynced"
+
+    context = _chat_sync_context(
+        accounts,
+        waiting=waiting and bool(accounts),
+        queued_at=int(queued_at) if manual and queued_at > 0 else None,
+    )
+    if manual and waiting and timezone.now().timestamp() - queued_at > _OPEN_SYNC_WATCH_SECONDS:
+        context["sync_message"] = "Waiting for worker…"
+    elif manual and not waiting and context["sync_state"] != "syncing":
+        last_synced_at = context["last_synced_at"]
+        if not last_synced_at or last_synced_at.timestamp() < queued_at:
+            context = _chat_sync_context(accounts, error="Sync could not finish. Try again.")
+
+    response = render(request, "inbox/partials/_sync_chat_status.html", {"workspace": workspace, **context})
+    if manual and (not watch_history or context["sync_state"] != "syncing"):
+        response["HX-Trigger"] = "inboxSynced"
     return response
+
+
+@login_required
+@require_permission("use_inbox")
+@require_POST
+def sync_chat(request, workspace_id):
+    """Start or resume Meta chat import for the current workspace."""
+    from .tasks import request_inbox_sync
+
+    workspace = _get_workspace(request, workspace_id)
+    accounts = _meta_chat_accounts(workspace)
+    if not accounts:
+        context = _chat_sync_context(accounts, error="Connect Facebook or Instagram to sync chats.")
+    else:
+        queued_at = int(timezone.now().timestamp())
+        queued = request_inbox_sync(workspace.id, account_ids=[account.pk for account in accounts], force=True)
+        context = _chat_sync_context(
+            accounts,
+            waiting=queued,
+            queued_at=queued_at,
+            error=None if queued else "Could not start sync. Try again.",
+        )
+    return render(request, "inbox/partials/_sync_chat_status.html", {"workspace": workspace, **context})
 
 
 # --- Message Detail ---
@@ -334,6 +462,43 @@ def message_detail(request, workspace_id, message_id):
     if request.htmx:
         return render(request, "inbox/partials/_message_panel.html", context)
     return render(request, "inbox/message_detail.html", context)
+
+
+@login_required
+@require_permission("use_inbox")
+def message_thread(request, workspace_id, message_id):
+    """Refresh an open DM thread without replacing the reply composer."""
+    workspace = _get_workspace(request, workspace_id)
+    message = get_object_or_404(
+        InboxMessage.objects.select_related("social_account"),
+        pk=message_id,
+        workspace=workspace,
+        message_type=InboxMessage.MessageType.DM,
+    )
+    thread, _, _ = build_dm_conversation_thread(message)
+    context = {"thread": group_dm_thread(thread), "message": message, "dm_conversation": True}
+    content = render_to_string("inbox/partials/_dm_thread_items.html", context, request=request)
+    version = hashlib.sha256(content.encode()).hexdigest()
+    if request.GET.get("version") == version:
+        response = HttpResponse(status=204)
+    else:
+        response = render(
+            request,
+            "inbox/partials/_dm_thread.html",
+            {"workspace": workspace, "message": message, "thread_content": content, "thread_version": version},
+        )
+    eligibility = inbox_services.reply_eligibility(message, origin="web_inbox", actor=request.user)
+    response["HX-Trigger"] = json.dumps(
+        {
+            "inboxReplyEligibility": {
+                "messageId": str(message.pk),
+                "canSend": eligibility["can_send"],
+                "reason": eligibility["reason"],
+                "humanAgent": eligibility["human_agent"],
+            }
+        }
+    )
+    return response
 
 
 # --- Reply ---

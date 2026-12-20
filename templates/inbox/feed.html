@@ -114,6 +114,32 @@
     .sla-warn { color: var(--warning-700); }
     .sla-overdue { color: var(--error-700); }
 
+    /* Keep the sync icon moving for the server-reported import, not just the POST. */
+    .sync-chat-icon { transform-origin: center; transform-box: fill-box; }
+    #sync-chat-control:has([data-sync-state="syncing"]) .sync-chat-icon,
+    .sync-chat-form.htmx-request .sync-chat-icon {
+        animation: sync-chat-spin 1.1s linear infinite;
+    }
+    @keyframes sync-chat-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+        #sync-chat-control:has([data-sync-state="syncing"]) .sync-chat-icon,
+        .sync-chat-form.htmx-request .sync-chat-icon { animation: none; }
+    }
+    .sync-chat-status { max-width: 180px; min-width: 0; }
+    .sync-chat-status[data-sync-state="success"] .sync-status-title { color: var(--success-700); }
+    .sync-chat-status[data-sync-state="syncing"] .sync-status-title { color: var(--brand-700); }
+    .sync-chat-status[data-sync-state="error"] .sync-status-title { color: var(--error-700); }
+
+    /* Sync help uses the native dialog for focus management and Escape. */
+    .sync-help-dialog {
+        position: fixed; inset: 0; margin: auto;
+        width: min(540px, calc(100% - 2rem)); max-height: calc(100% - 2rem);
+        overflow-y: auto; background: var(--surface-page);
+        color: var(--text-primary); border: 1px solid var(--border);
+        border-radius: 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.18);
+    }
+    .sync-help-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+
     /* Empty detail placeholder */
     .inbox-empty-detail {
         flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -150,7 +176,25 @@
                    hx-push-url="true">Unassigned</a>
             </div>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+            <div id="sync-chat-control" class="flex flex-wrap items-center gap-2">
+                <div class="inline-flex items-center gap-1.5">
+                    <form class="sync-chat-form" method="post" action="{% url 'inbox:sync_chat' workspace_id=workspace.id %}"
+                          hx-post="{% url 'inbox:sync_chat' workspace_id=workspace.id %}"
+                          hx-target="#sync-chat-status" hx-swap="outerHTML" hx-disabled-elt="find button"
+                          hx-sync="#sync-chat-control:replace">
+                        {% csrf_token %}
+                        <button type="submit" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold text-stone-600 bg-white border border-stone-200 rounded-full hover:border-stone-300 hover:bg-stone-50 transition-colors duration-150 disabled:cursor-wait">
+                            <svg class="sync-chat-icon w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1"/></svg>
+                            Sync Chat
+                        </button>
+                    </form>
+                    {% include "inbox/partials/_sync_chat_help.html" %}
+                </div>
+                <div role="status" aria-live="polite" aria-atomic="true">
+                    {% include "inbox/partials/_sync_chat_status.html" %}
+                </div>
+            </div>
             <a href="{% url 'inbox:saved_replies' workspace_id=workspace.id %}"
                class="inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold text-stone-600 bg-white border border-stone-200 rounded-full hover:border-stone-300 hover:bg-stone-50 transition-all duration-150"
                title="Saved Replies">
@@ -226,17 +270,35 @@
 {% block extra_js %}
 <script src="{% static 'js/inbox-thread-scroll.js' %}"></script>
 <script nonce="{{ csp_nonce }}">
-document.body.addEventListener('inboxSynced', () => {
+function refreshInboxList() {
+    if (document.visibilityState !== 'visible' || document.querySelector('#inbox-message-list input:checked')) return;
     htmx.ajax('GET', window.location.pathname + window.location.search, {
         target: '#inbox-message-list',
         swap: 'innerHTML',
     });
-});
+}
+document.body.addEventListener('inboxSynced', refreshInboxList);
+{% if has_meta_chat_accounts %}setInterval(refreshInboxList, 30000);{% endif %}
 
 function inboxController() {
     return {
         activePanel: 'list',
         selected: new Set(),
+
+        formatSyncTime(element) {
+            const date = new Date(element.dateTime);
+            if (Number.isNaN(date.getTime())) return;
+            const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+            const day = date.toDateString() === new Date().toDateString()
+                ? 'Today'
+                : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+            element.textContent = day + ', ' + time;
+            element.title = date.toLocaleString(undefined, {
+                year: 'numeric', month: 'short', day: 'numeric',
+                hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+            });
+        },
+
         get selectedCount() { return this.selected.size; },
 
         toggleSelect(id) {

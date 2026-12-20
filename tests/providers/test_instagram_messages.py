@@ -88,6 +88,11 @@ def test_metadata_scope_still_requires_reconnect_with_message_requests_off():
     assert instance._request.call_count == 1
 
 
+@pytest.fixture(autouse=True)
+def fast_instagram_poll(monkeypatch):
+    monkeypatch.setattr("providers.meta_messaging.DM_REQUEST_INTERVAL_SECONDS", 0)
+
+
 def test_poll_walks_both_cursors_and_ignores_own_messages():
     instance = provider()
     stamp = "2026-10-12T10:00:00+0000"
@@ -239,13 +244,26 @@ def test_facebook_reconnect_preserves_other_existing_page_fields():
             response({"data": [{"id": "app-1", "subscribed_fields": ["messaging_postbacks", "messages"]}]}),
             response({"success": True}),
             response(
-                {"data": [{"id": "app-1", "subscribed_fields": ["feed", "mention", "messages", "messaging_postbacks"]}]}
+                {
+                    "data": [
+                        {
+                            "id": "app-1",
+                            "subscribed_fields": [
+                                "feed",
+                                "mention",
+                                "messages",
+                                "message_echoes",
+                                "messaging_postbacks",
+                            ],
+                        }
+                    ]
+                }
             ),
         ]
     )
     assert instance.subscribe_webhooks("token", "page-1")
     fields = instance._request.call_args_list[1].kwargs["params"]["subscribed_fields"].split(",")
-    assert set(fields) == {"feed", "mention", "messages", "messaging_postbacks"}
+    assert set(fields) == {"feed", "mention", "messages", "message_echoes", "messaging_postbacks"}
 
 
 def test_paginated_poll_has_a_shared_request_budget(caplog):
@@ -298,7 +316,7 @@ def test_capped_poll_resumes_history_and_reaches_later_conversations():
     assert first._request.call_count == 100
     # Simulate a fresh worker/provider using the previous poll's durable state.
     second = provider()
-    second.credentials["instagram_dm_poll_state"] = batch.poll_state
+    second.credentials["meta_dm_poll_state"] = batch.poll_state
     second._request = MagicMock(side_effect=paginated_request)
     resumed = second._fetch_direct_messages("page-token")
     # Each poll first lists the newest chats, then resumes the half-read one.
@@ -329,7 +347,7 @@ def test_time_capped_poll_keeps_the_unvisited_conversation():
     assert batch.poll_state["conversations"] == ["later"]
 
     second = provider()
-    second.credentials["instagram_dm_poll_state"] = batch.poll_state
+    second.credentials["meta_dm_poll_state"] = batch.poll_state
     second._request = MagicMock(return_value=response({"data": []}))
     assert second._fetch_direct_messages("token").poll_state == {}
     assert second._request.call_args.args[1].endswith("/later/messages")
@@ -337,7 +355,7 @@ def test_time_capped_poll_keeps_the_unvisited_conversation():
 
 def test_continuation_is_discarded_when_linked_page_changes():
     instance = provider()
-    instance.credentials["instagram_dm_poll_state"] = {
+    instance.credentials["meta_dm_poll_state"] = {
         "page_id": "old-page",
         "owner_id": "ig-1",
         "conversations": ["old-conversation"],

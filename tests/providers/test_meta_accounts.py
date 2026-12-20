@@ -25,7 +25,7 @@ def _fetch(provider, **kwargs):
     return fetch_me_accounts(
         provider,
         access_token="user-token",
-        base_url="https://graph.facebook.com/v25.0",
+        base_url="https://graph.facebook.com/v27.0",
         fields="id,name",
         error_message="Failed to fetch pages",
         **kwargs,

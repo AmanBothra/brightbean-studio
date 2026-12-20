@@ -1,0 +1,32 @@
+<div id="sync-chat-status" data-sync-state="{{ sync_state|default:'idle' }}"
+     class="sync-chat-status text-xs text-stone-500"
+     {% if not sync_message and not last_synced_at %}hidden{% endif %}
+     {% if sync_queued_at %}
+     hx-get="{% url 'inbox:sync_status' workspace_id=workspace.id %}?since={{ sync_queued_at }}&amp;manual=1{% if sync_progress %}&amp;progress=1{% endif %}"
+     hx-trigger="{% if sync_progress %}every 30s{% else %}every 5s{% endif %}"
+     hx-swap="outerHTML" hx-sync="#sync-chat-control:drop"
+     {% elif has_meta_chat_accounts %}
+     hx-get="{% url 'inbox:sync_status' workspace_id=workspace.id %}?monitor=1"
+     hx-trigger="{% if sync_state == 'syncing' and not sync_progress %}every 5s{% else %}every 30s{% endif %}"
+     hx-swap="outerHTML" hx-sync="#sync-chat-control:drop"
+     {% endif %}>
+    {% if sync_message %}
+    <div class="flex items-center gap-1 font-semibold leading-tight sync-status-title">
+        {% if sync_state == 'success' %}
+        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg>
+        {% elif sync_state == 'error' %}
+        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5m0 3h.01"/></svg>
+        {% elif sync_state == 'syncing' %}
+        <span class="w-1.5 h-1.5 shrink-0 rounded-full bg-brand-700" aria-hidden="true"></span>
+        {% endif %}
+        <span>{{ sync_message }}</span>
+    </div>
+    {% endif %}
+    {% if last_synced_at %}
+    <div class="text-[11px] leading-tight mt-1">
+        Last sync <time datetime="{{ last_synced_at|date:'c' }}" title="{{ last_synced_at|date:'M j, Y, g:i A T' }}" x-init="formatSyncTime($el)">{{ last_synced_at|date:"M j, g:i A T" }}</time>
+    </div>
+    {% elif sync_state == 'syncing' %}
+    <div class="text-[11px] leading-tight mt-1">Updating your inbox</div>
+    {% endif %}
+</div>

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .exceptions import APIError, MessagingError, OAuthError, RateLimitError, TokenExpiredError
+from .exceptions import APIError, MessagingError, OAuthError, QuotaExceededError, RateLimitError, TokenExpiredError
 from .types import InboxMessage
 
 logger = logging.getLogger(__name__)
@@ -97,7 +97,7 @@ def require_message_id(data: dict, *, platform: str) -> str:
     return message_id
 
 
-class InstagramMessageBatch(list[InboxMessage]):
+class MetaMessageBatch(list[InboxMessage]):
     """Messages and the continuation to commit after importing them.
 
     None means the DM channel did not complete a poll; an empty dict means the
@@ -131,11 +131,13 @@ def meta_subscription_needs_reconnect(exc: Exception) -> bool:
 # out made the last call of every poll time out, which threw the whole poll away.
 DM_WALK_BUDGET_SECONDS = 20
 DM_REQUEST_TIMEOUT_SECONDS = 10
+# Meta caps Conversations API requests at two per second per professional account.
+DM_REQUEST_INTERVAL_SECONDS = 0.5
 
 
-def fetch_instagram_page_messages(
-    request, *, base_url, page_id, owner_id, access_token, since=None, poll_state=None
-) -> InstagramMessageBatch:
+def fetch_meta_page_messages(
+    request, *, base_url, page_id, owner_id, access_token, since=None, poll_state=None, platform="instagram"
+) -> MetaMessageBatch:
     """Walk conversations and messages with durable continuation and bounds.
 
     Keep at most one conversation page's remaining IDs and the current message
@@ -151,6 +153,7 @@ def fetch_instagram_page_messages(
     started = time.monotonic()
     remaining_calls = 100
     completed_calls = 0
+    last_call_started = None
     messages = []
     state = poll_state if isinstance(poll_state, dict) else {}
     if state.get("page_id") != str(page_id) or state.get("owner_id") != str(owner_id):
@@ -162,10 +165,36 @@ def fetch_instagram_page_messages(
     listed_conversations = bool(conversations or conversation_after or recent_watermark)
     seen_conversation_cursors = {conversation_after} if conversation_after else set()
     seen_message_cursors = {message_after} if message_after else set()
+    own_ids = {str(owner_id), str(page_id)}
+    participants = dict(state.get("participants") or {})
+    conversation_params = {"platform": platform, "fields": "id,updated_time,participants"}
+
+    def other_person(value):
+        if isinstance(value, dict):
+            value = value.get("data", [value])
+        if not isinstance(value, list):
+            return None
+        matches = [
+            person
+            for person in value
+            if isinstance(person, dict) and person.get("id") and str(person["id"]) not in own_ids
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    def remember_participants(data):
+        for conversation in data.get("data", []):
+            peer = other_person(conversation.get("participants"))
+            if conversation.get("id") and peer:
+                participants[str(conversation["id"])] = peer
 
     def page(url, params, after):
-        nonlocal remaining_calls
-        query = {**params, "limit": 100}
+        nonlocal remaining_calls, last_call_started
+        if last_call_started is not None:
+            delay = DM_REQUEST_INTERVAL_SECONDS - (time.monotonic() - last_call_started)
+            if delay > 0:
+                time.sleep(delay)
+        last_call_started = time.monotonic()
+        query = {"limit": 100, **params}
         if after:
             query["after"] = after
         remaining_calls -= 1
@@ -192,13 +221,14 @@ def fetch_instagram_page_messages(
     if listed_conversations:
         # Newest conversations first. A timeout here must not block the backlog.
         try:
-            data = page(
-                f"{base_url}/{page_id}/conversations", {"platform": "instagram", "fields": "id,updated_time"}, None
-            )
+            data = page(f"{base_url}/{page_id}/conversations", conversation_params, None)
         except httpx.TimeoutException:
-            logger.warning("Instagram DM poll could not list recent conversations; will retry next poll")
+            if not (conversations or conversation_after):
+                raise
+            logger.warning("%s DM poll could not list recent conversations; will retry next poll", platform)
         else:
             completed_calls += 1
+            remember_participants(data)
             # A half-read conversation is being paged from newest to oldest, so
             # a message that arrived after its first page sits above the cursor
             # and the rest of this read never sees it. Don't count it as
@@ -220,7 +250,23 @@ def fetch_instagram_page_messages(
             # Conversation 0 may be half read (message_after), so queue behind it.
             at = 1 if half_read else 0
             conversations[at:at] = fresh
-            recent_watermark = newest_update(data) or recent_watermark
+            newest = newest_update(data)
+            # If more than one page changed since the previous watermark, walk
+            # the remaining pages as well, including when a backlog was active.
+            stamps = [message_timestamp(convo.get("updated_time")) for convo in data.get("data", [])]
+            if (
+                recent_watermark
+                and newest
+                and newest > recent_watermark
+                and stamps
+                and all(stamp and stamp >= recent_watermark for stamp in stamps)
+            ):
+                overflow = next_cursor(data, set())
+                if overflow:
+                    conversation_after = overflow
+                    seen_conversation_cursors = {overflow}
+            if newest and (recent_watermark is None or newest > recent_watermark):
+                recent_watermark = newest
 
     while remaining_calls and time.monotonic() - started < DM_WALK_BUDGET_SECONDS:
         if not conversations:
@@ -229,15 +275,16 @@ def fetch_instagram_page_messages(
             try:
                 data = page(
                     f"{base_url}/{page_id}/conversations",
-                    {"platform": "instagram", "fields": "id,updated_time"},
+                    conversation_params,
                     conversation_after,
                 )
-            except httpx.TimeoutException:
-                if not completed_calls:
+            except (httpx.TimeoutException, RateLimitError) as exc:
+                if not completed_calls or isinstance(exc, QuotaExceededError):
                     raise
-                logger.warning("Instagram DM poll timed out; keeping progress for the next poll")
+                logger.warning("%s DM poll interrupted; keeping progress for the next poll", platform)
                 break
             completed_calls += 1
+            remember_participants(data)
             if not conversation_after and not recent_watermark:
                 recent_watermark = newest_update(data)
             conversations = [str(convo["id"]) for convo in data.get("data", []) if convo.get("id")]
@@ -248,22 +295,41 @@ def fetch_instagram_page_messages(
         try:
             data = page(
                 f"{base_url}/{convo_id}/messages",
-                {"fields": "id,message,from,created_time,attachments"},
+                {"fields": "id,message,from,to,created_time,attachments", "limit": 20},
                 message_after,
             )
-        except httpx.TimeoutException:
+        except (httpx.TimeoutException, RateLimitError) as exc:
             # Keep the messages and cursor gathered so far. Raising here would
             # discard them and restart the same walk on the next poll.
-            if not completed_calls:
+            if not completed_calls or isinstance(exc, QuotaExceededError):
                 raise
-            logger.warning("Instagram DM poll timed out; keeping progress for the next poll")
+            logger.warning("%s DM poll interrupted; keeping progress for the next poll", platform)
             break
+        except APIError as exc:
+            error = exc.raw_response.get("error", {}) if isinstance(exc.raw_response, dict) else {}
+            detail = str(error.get("message", "") if isinstance(error, dict) else error).lower()
+            # Meta can list older message IDs whose content is no longer
+            # available. A refusal on a historical page must not strand every
+            # other conversation behind it; permissions errors still propagate.
+            if not message_after or exc.status_code != 400 or "message has been deleted" not in detail:
+                raise
+            conversations.pop(0)
+            message_after = None
+            seen_message_cursors.clear()
+            continue
         completed_calls += 1
         for msg in data.get("data", []):
             sender = msg.get("from") or {}
             sender_id = str(sender.get("id") or "")
             stamp = message_timestamp(msg.get("created_time"))
-            if not sender_id or sender_id in {str(owner_id), str(page_id)} or msg.get("is_echo"):
+            outgoing = sender_id in own_ids or bool(msg.get("is_echo"))
+            peer = sender
+            if outgoing:
+                peer = other_person(msg.get("to")) or participants.get(convo_id)
+                if not peer:
+                    continue
+            peer_id = str(peer.get("id") or "")
+            if not peer_id:
                 continue
             # The sync engine's high-water mark includes comments. A newer
             # comment must never hide an older DM after a failed DM poll.
@@ -272,12 +338,15 @@ def fetch_instagram_page_messages(
             messages.append(
                 InboxMessage(
                     platform_message_id=str(msg["id"]),
-                    sender_id=sender_id,
-                    sender_name=sender.get("name") or sender.get("username") or sender_id,
+                    sender_id=peer_id,
+                    sender_name=peer.get("name") or peer.get("username") or peer_id,
                     text=msg.get("message") or "",
                     timestamp=stamp,
                     message_type="dm",
-                    extra=dm_extra(msg, sender_id=sender_id, conversation_id=str(convo_id)),
+                    extra={
+                        **dm_extra(msg, sender_id=peer_id, conversation_id=str(convo_id)),
+                        **({"direction": "outbound", "recipient_id": peer_id} if outgoing else {}),
+                    },
                 )
             )
         message_after = next_cursor(data, seen_message_cursors)
@@ -285,11 +354,11 @@ def fetch_instagram_page_messages(
             conversations.pop(0)
             seen_message_cursors.clear()
     if conversations or conversation_after or not listed_conversations:
-        logger.warning("Instagram DM poll reached its bounded request/time budget")
+        logger.warning("%s DM poll reached its bounded request/time budget", platform)
     # Keep the watermark even when the walk is done, so the next poll only
     # checks recent conversations instead of walking the whole history again.
     if not (conversations or conversation_after or recent_watermark):
-        return InstagramMessageBatch(messages, poll_state={})
+        return MetaMessageBatch(messages, poll_state={})
     continuation = {
         "page_id": str(page_id),
         "owner_id": str(owner_id),
@@ -298,7 +367,9 @@ def fetch_instagram_page_messages(
         "message_after": message_after,
         "recent_watermark": recent_watermark.isoformat() if recent_watermark else None,
     }
-    return InstagramMessageBatch(messages, poll_state=continuation)
+    if participants:
+        continuation["participants"] = {cid: participants[cid] for cid in set(conversations) if cid in participants}
+    return MetaMessageBatch(messages, poll_state=continuation)
 
 
 def merge_page_message_subscription(

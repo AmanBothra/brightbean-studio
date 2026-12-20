@@ -8,6 +8,7 @@ from django.core.management.base import BaseCommand, CommandError
 from apps.publisher.engine import _resolve_publish_credentials
 from apps.social_accounts.models import SocialAccount
 from providers import get_provider
+from providers.instagram import BASE_URL
 from providers.meta_messaging import enabled
 
 
@@ -58,11 +59,10 @@ class Command(BaseCommand):
         except Exception as exc:
             check("permissions", False, f"Readback failed ({type(exc).__name__}).")
         if account.webhook_target_id:
-            base = "https://graph.facebook.com/v25.0"
             try:
                 data = provider._request(
                     "GET",
-                    f"{base}/{account.webhook_target_id}/subscribed_apps",
+                    f"{BASE_URL}/{account.webhook_target_id}/subscribed_apps",
                     access_token=account.oauth_access_token,
                 ).json()
                 app_id = str(provider.credentials.get("client_id"))
@@ -80,7 +80,7 @@ class Command(BaseCommand):
             try:
                 provider._request(
                     "GET",
-                    f"{base}/{account.webhook_target_id}/conversations",
+                    f"{BASE_URL}/{account.webhook_target_id}/conversations",
                     access_token=account.oauth_access_token,
                     params={"platform": "instagram", "fields": "id", "limit": 1},
                 )

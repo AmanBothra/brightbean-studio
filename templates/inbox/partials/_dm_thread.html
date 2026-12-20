@@ -1,0 +1,8 @@
+<div id="inbox-thread" class="flex flex-col gap-1"
+     {% if message.social_account.platform == "instagram" or message.social_account.platform == "instagram_login" %}
+     hx-get="{% url 'inbox:message_thread' workspace_id=message.workspace_id message_id=message.id %}?version={{ thread_version }}"
+     hx-trigger="every 15s [document.visibilityState === 'visible']"
+     hx-swap="outerHTML"
+     {% endif %}>
+    {% if thread_version %}{{ thread_content|safe }}{% else %}{% include "inbox/partials/_dm_thread_items.html" %}{% endif %}
+</div>

@@ -81,7 +81,8 @@ def test_first_message_on_quiet_account_still_notifies(connected_account):
 
 
 @pytest.mark.parametrize("comments_fail", [False, True])
-def test_instagram_poll_continuation_survives_a_fresh_worker(connected_account, comments_fail):
+def test_instagram_poll_continuation_survives_a_fresh_worker(connected_account, comments_fail, monkeypatch):
+    monkeypatch.setattr("providers.meta_messaging.DM_REQUEST_INTERVAL_SECONDS", 0)
     connected_account.webhook_target_id = "page-1"
     connected_account.oauth_access_token = "page-token"
     connected_account.save()
@@ -121,13 +122,13 @@ def test_instagram_poll_continuation_survives_a_fresh_worker(connected_account, 
     with patch("apps.inbox.tasks.get_provider", side_effect=factory):
         InboxSyncEngine().sync_all()
         connected_account.refresh_from_db()
-        assert connected_account.instagram_dm_poll_state["message_after"] == "99"
+        assert connected_account.meta_dm_poll_state["message_after"] == "99"
         assert not InboxMessage.objects.filter(social_account=connected_account).exists()
         with patch.object(InboxSyncEngine, "_notify_new_message"):
             InboxSyncEngine().sync_all()
 
     connected_account.refresh_from_db()
-    assert connected_account.instagram_dm_poll_state == {}
+    assert connected_account.meta_dm_poll_state == {}
     # Each poll first lists the newest chats, then resumes the half-read one.
     assert calls[100][0].endswith("/conversations")
     assert calls[101][0].endswith("/busy/messages")
@@ -137,12 +138,12 @@ def test_instagram_poll_continuation_survives_a_fresh_worker(connected_account, 
 
 @pytest.mark.parametrize("failure_mode", ["dm_failed", "import_failed"])
 def test_instagram_failed_poll_keeps_previous_continuation(connected_account, failure_mode):
-    from providers.meta_messaging import InstagramMessageBatch
+    from providers.meta_messaging import MetaMessageBatch
 
     previous = {"conversations": ["retry-this-page"]}
-    connected_account.instagram_dm_poll_state = previous
+    connected_account.meta_dm_poll_state = previous
     connected_account.save()
-    batch = InstagramMessageBatch([_msg("comment-or-dm")], poll_state=None if failure_mode == "dm_failed" else {})
+    batch = MetaMessageBatch([_msg("comment-or-dm")], poll_state=None if failure_mode == "dm_failed" else {})
     instance = MagicMock()
     instance.get_messages.return_value = batch
     engine = InboxSyncEngine()
@@ -157,7 +158,7 @@ def test_instagram_failed_poll_keeps_previous_continuation(connected_account, fa
             with patch.object(engine, "_notify_new_message"):
                 engine._sync_account(connected_account)
     connected_account.refresh_from_db()
-    assert connected_account.instagram_dm_poll_state == previous
+    assert connected_account.meta_dm_poll_state == previous
 
 
 @pytest.mark.django_db

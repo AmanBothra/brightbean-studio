@@ -48,19 +48,19 @@ def test_publish_multi_photo_post_stages_photos_then_publishes_feed_post():
         [
             call(
                 "POST",
-                "https://graph.facebook.com/v25.0/page-1/photos",
+                "https://graph.facebook.com/v27.0/page-1/photos",
                 access_token="page-token",
                 json={"url": "https://cdn.example.com/one.jpg", "published": False},
             ),
             call(
                 "POST",
-                "https://graph.facebook.com/v25.0/page-1/photos",
+                "https://graph.facebook.com/v27.0/page-1/photos",
                 access_token="page-token",
                 json={"url": "https://cdn.example.com/two.jpg", "published": False},
             ),
             call(
                 "POST",
-                "https://graph.facebook.com/v25.0/page-1/feed",
+                "https://graph.facebook.com/v27.0/page-1/feed",
                 access_token="page-token",
                 json={
                     "attached_media": [{"media_fbid": "photo-1"}, {"media_fbid": "photo-2"}],
@@ -131,7 +131,7 @@ def test_publish_single_photo_uses_photos_edge_without_staging():
     assert result.url == "https://www.facebook.com/page-1_post-1"
     provider._request.assert_called_once_with(
         "POST",
-        "https://graph.facebook.com/v25.0/page-1/photos",
+        "https://graph.facebook.com/v27.0/page-1/photos",
         access_token="page-token",
         json={"url": "https://cdn.example.com/one.jpg", "message": "Single image caption"},
     )
@@ -207,8 +207,8 @@ def test_publish_multi_photo_cleans_up_staged_photos_on_feed_failure():
 
     provider._request.assert_has_calls(
         [
-            call("DELETE", "https://graph.facebook.com/v25.0/photo-1", access_token="page-token"),
-            call("DELETE", "https://graph.facebook.com/v25.0/photo-2", access_token="page-token"),
+            call("DELETE", "https://graph.facebook.com/v27.0/photo-1", access_token="page-token"),
+            call("DELETE", "https://graph.facebook.com/v27.0/photo-2", access_token="page-token"),
         ]
     )
 
@@ -234,7 +234,7 @@ def test_publish_multi_photo_cleans_up_after_partial_staging_failure():
             ),
         )
 
-    provider._request.assert_any_call("DELETE", "https://graph.facebook.com/v25.0/photo-1", access_token="page-token")
+    provider._request.assert_any_call("DELETE", "https://graph.facebook.com/v27.0/photo-1", access_token="page-token")
 
 
 def test_get_user_pages_includes_follower_count():
@@ -266,7 +266,7 @@ def test_get_user_pages_includes_follower_count():
     assert pages[0]["tasks"] == ["CREATE_CONTENT", "ANALYZE"]
     provider._request.assert_called_once()
     call_args = provider._request.call_args
-    assert call_args.args == ("GET", "https://graph.facebook.com/v25.0/me/accounts")
+    assert call_args.args == ("GET", "https://graph.facebook.com/v27.0/me/accounts")
     assert call_args.kwargs["access_token"] == "user-token"
     assert call_args.kwargs["params"] == {
         "fields": "id,name,access_token,category,picture,followers_count,tasks",
@@ -316,7 +316,7 @@ def test_get_user_pages_follows_all_account_pages_and_marks_non_publishable_page
     assert [page["id"] for page in pages] == ["page-1", "page-2"]
     assert [page["can_publish"] for page in pages] == [False, True]
     second = provider._request.call_args_list[1]
-    assert second.args == ("GET", "https://graph.facebook.com/v25.0/me/accounts")
+    assert second.args == ("GET", "https://graph.facebook.com/v27.0/me/accounts")
     assert second.kwargs["access_token"] == "long-lived-user-token"
     assert second.kwargs["params"] == {
         "fields": "id,name,access_token,category,picture,followers_count,tasks",
@@ -392,7 +392,7 @@ def test_get_profile_uses_user_safe_fields():
     assert profile.follower_count == 0
     provider._request.assert_called_once_with(
         "GET",
-        "https://graph.facebook.com/v25.0/me",
+        "https://graph.facebook.com/v27.0/me",
         access_token="user-token",
         params={"fields": "id,name,picture"},
     )
@@ -439,13 +439,13 @@ def test_get_post_metrics_uses_v25_media_view_metrics_and_object_counts():
         [
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/page-1_post-1",
+                "https://graph.facebook.com/v27.0/page-1_post-1",
                 access_token="page-token",
                 params={"fields": FACEBOOK_POST_FIELDS_PARAM},
             ),
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/page-1_post-1/insights",
+                "https://graph.facebook.com/v27.0/page-1_post-1/insights",
                 access_token="page-token",
                 params={"metric": FACEBOOK_POST_INSIGHTS_PARAM},
             ),
@@ -538,7 +538,7 @@ def test_get_post_metrics_resolves_photo_id_to_feed_post_for_comments_and_shares
     assert metrics.extra["reactions"] == 15
     provider._request.assert_any_call(
         "GET",
-        "https://graph.facebook.com/v25.0/page-1_post-1/insights",
+        "https://graph.facebook.com/v27.0/page-1_post-1/insights",
         access_token="page-token",
         params={"metric": FACEBOOK_POST_INSIGHTS_PARAM},
     )
@@ -579,13 +579,13 @@ def test_get_post_metrics_tries_page_scoped_feed_id_for_numeric_object_id():
     assert metrics.extra["insight_post_id"] == "page-1_1668168861075953"
     provider._request.assert_any_call(
         "GET",
-        "https://graph.facebook.com/v25.0/page-1_1668168861075953",
+        "https://graph.facebook.com/v27.0/page-1_1668168861075953",
         access_token="page-token",
         params={"fields": FACEBOOK_POST_FIELDS_PARAM},
     )
     provider._request.assert_any_call(
         "GET",
-        "https://graph.facebook.com/v25.0/page-1_1668168861075953/insights",
+        "https://graph.facebook.com/v27.0/page-1_1668168861075953/insights",
         access_token="page-token",
         params={"metric": FACEBOOK_POST_INSIGHTS_PARAM},
     )
@@ -618,13 +618,13 @@ def test_get_post_metrics_tries_next_candidate_when_feed_id_has_no_insights_edge
     assert metrics.extra["attempted_insight_post_ids"] == ["page-1_1668168861075953", "1668168861075953"]
     provider._request.assert_any_call(
         "GET",
-        "https://graph.facebook.com/v25.0/page-1_1668168861075953/insights",
+        "https://graph.facebook.com/v27.0/page-1_1668168861075953/insights",
         access_token="page-token",
         params={"metric": FACEBOOK_POST_INSIGHTS_PARAM},
     )
     provider._request.assert_any_call(
         "GET",
-        "https://graph.facebook.com/v25.0/1668168861075953/insights",
+        "https://graph.facebook.com/v27.0/1668168861075953/insights",
         access_token="page-token",
         params={"metric": FACEBOOK_POST_INSIGHTS_PARAM},
     )
@@ -658,7 +658,7 @@ def test_publish_comment_reconstructs_page_scoped_facebook_post_id():
     assert result.platform_comment_id == "comment-1"
     provider._request.assert_called_once_with(
         "POST",
-        "https://graph.facebook.com/v25.0/page-1_post-1/comments",
+        "https://graph.facebook.com/v27.0/page-1_post-1/comments",
         access_token="page-token",
         json={"message": "Nice"},
     )
@@ -689,37 +689,37 @@ def test_get_account_metrics_uses_v25_page_media_view_metrics_and_followers_coun
         [
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/page-1/insights",
+                "https://graph.facebook.com/v27.0/page-1/insights",
                 access_token="page-token",
                 params={"metric": "page_media_view", "period": "day", "since": 10, "until": 20},
             ),
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/page-1/insights",
+                "https://graph.facebook.com/v27.0/page-1/insights",
                 access_token="page-token",
                 params={"metric": "page_total_media_view_unique", "period": "day", "since": 10, "until": 20},
             ),
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/page-1/insights",
+                "https://graph.facebook.com/v27.0/page-1/insights",
                 access_token="page-token",
                 params={"metric": "page_daily_follows_unique", "period": "day", "since": 10, "until": 20},
             ),
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/page-1/insights",
+                "https://graph.facebook.com/v27.0/page-1/insights",
                 access_token="page-token",
                 params={"metric": "page_follows", "period": "day", "since": 10, "until": 20},
             ),
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/page-1/insights",
+                "https://graph.facebook.com/v27.0/page-1/insights",
                 access_token="page-token",
                 params={"metric": "page_post_engagements", "period": "day", "since": 10, "until": 20},
             ),
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/page-1",
+                "https://graph.facebook.com/v27.0/page-1",
                 access_token="page-token",
                 params={"fields": "followers_count"},
             ),
@@ -815,13 +815,13 @@ def test_publish_video_resolves_feed_post_id_for_analytics():
         [
             call(
                 "POST",
-                "https://graph.facebook.com/v25.0/page-1/videos",
+                "https://graph.facebook.com/v27.0/page-1/videos",
                 access_token="page-token",
                 json={"file_url": "https://cdn.example.com/clip.mp4", "description": "Video caption"},
             ),
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/video-1",
+                "https://graph.facebook.com/v27.0/video-1",
                 access_token="page-token",
                 params={"fields": "post_id,permalink_url"},
             ),
@@ -867,7 +867,7 @@ def test_publish_reel_uses_start_hosted_upload_and_finish_flow():
     assert provider._request.call_args_list == [
         call(
             "POST",
-            "https://graph.facebook.com/v25.0/page-1/video_reels",
+            "https://graph.facebook.com/v27.0/page-1/video_reels",
             access_token="page-token",
             data={"upload_phase": "start"},
         ),
@@ -881,7 +881,7 @@ def test_publish_reel_uses_start_hosted_upload_and_finish_flow():
         ),
         call(
             "POST",
-            "https://graph.facebook.com/v25.0/page-1/video_reels",
+            "https://graph.facebook.com/v27.0/page-1/video_reels",
             access_token="page-token",
             data={
                 "upload_phase": "finish",
@@ -892,7 +892,7 @@ def test_publish_reel_uses_start_hosted_upload_and_finish_flow():
         ),
         call(
             "GET",
-            "https://graph.facebook.com/v25.0/reel-video-1",
+            "https://graph.facebook.com/v27.0/reel-video-1",
             access_token="page-token",
             params={"fields": "post_id,permalink_url"},
         ),
@@ -1118,13 +1118,13 @@ def test_publish_comment_falls_back_to_raw_id_when_page_scoped_id_is_rejected():
     assert provider._request.call_args_list == [
         call(
             "POST",
-            "https://graph.facebook.com/v25.0/page-1_video-1/comments",
+            "https://graph.facebook.com/v27.0/page-1_video-1/comments",
             access_token="page-token",
             json={"message": "Nice"},
         ),
         call(
             "POST",
-            "https://graph.facebook.com/v25.0/video-1/comments",
+            "https://graph.facebook.com/v27.0/video-1/comments",
             access_token="page-token",
             json={"message": "Nice"},
         ),
@@ -1261,7 +1261,7 @@ def test_fetch_post_comments_carries_ids_the_inbox_needs():
 
 def test_fetch_post_comments_follows_paging_up_to_the_cap():
     provider = FacebookProvider({"client_id": "id", "client_secret": "secret", "page_id": "page-1"})
-    next_url = "https://graph.facebook.com/v25.0/page-1_post-1/comments?after=cursor"
+    next_url = "https://graph.facebook.com/v27.0/page-1_post-1/comments?after=cursor"
     provider._request = MagicMock(
         side_effect=[
             _feed_response([_comment("c1")], paging={"next": next_url}),
@@ -1345,7 +1345,7 @@ def test_reply_to_comment_targets_the_parent_of_a_nested_reply():
 
     provider._request.assert_called_once_with(
         "POST",
-        "https://graph.facebook.com/v25.0/comment-1/comments",
+        "https://graph.facebook.com/v27.0/comment-1/comments",
         access_token="page-token",
         json={"message": "Thanks!"},
     )
@@ -1367,7 +1367,7 @@ def test_reply_to_comment_ignores_a_parent_id_that_is_the_post():
         extra={"parent_id": "page-1_post-1", "post_id": "page-1_post-1"},
     )
 
-    assert provider._request.call_args[0][1] == "https://graph.facebook.com/v25.0/comment-1/comments"
+    assert provider._request.call_args[0][1] == "https://graph.facebook.com/v27.0/comment-1/comments"
 
 
 def test_reply_to_comment_ignores_a_parent_id_matching_the_stored_post_id():
@@ -1381,7 +1381,7 @@ def test_reply_to_comment_ignores_a_parent_id_matching_the_stored_post_id():
         extra={"parent_id": "page-1_post-1", "stored_post_id": "post-1"},
     )
 
-    assert provider._request.call_args[0][1] == "https://graph.facebook.com/v25.0/comment-1/comments"
+    assert provider._request.call_args[0][1] == "https://graph.facebook.com/v27.0/comment-1/comments"
 
 
 def test_reply_to_comment_targets_the_comment_itself_when_top_level():
@@ -1390,7 +1390,7 @@ def test_reply_to_comment_targets_the_comment_itself_when_top_level():
 
     provider.reply_to_comment("page-token", "comment-1", "Thanks!", extra={"parent_id": ""})
 
-    assert provider._request.call_args[0][1] == "https://graph.facebook.com/v25.0/comment-1/comments"
+    assert provider._request.call_args[0][1] == "https://graph.facebook.com/v27.0/comment-1/comments"
 
 
 def test_debug_token_uses_an_app_token_and_unwraps_data():
@@ -1402,7 +1402,7 @@ def test_debug_token_uses_an_app_token_and_unwraps_data():
     assert data["scopes"] == ["pages_show_list"]
     provider._request.assert_called_once_with(
         "GET",
-        "https://graph.facebook.com/v25.0/debug_token",
+        "https://graph.facebook.com/v27.0/debug_token",
         params={"input_token": "page-token", "access_token": "app-1|shh"},
     )
 
@@ -1418,7 +1418,7 @@ def test_get_webhook_subscriptions_requests_the_subscribed_fields():
     assert subscriptions[0]["subscribed_fields"] == ["feed", "messages"]
     provider._request.assert_called_once_with(
         "GET",
-        "https://graph.facebook.com/v25.0/page-1/subscribed_apps",
+        "https://graph.facebook.com/v27.0/page-1/subscribed_apps",
         access_token="page-token",
         params={"fields": "id,name,subscribed_fields"},
     )
@@ -1427,7 +1427,7 @@ def test_get_webhook_subscriptions_requests_the_subscribed_fields():
 def test_fetch_post_comments_keeps_earlier_posts_when_a_later_one_fails():
     """One unreadable post must not discard the comments already collected."""
     provider = FacebookProvider({"client_id": "id", "client_secret": "secret", "page_id": "page-1"})
-    next_url = "https://graph.facebook.com/v25.0/page-1_post-2/comments?after=cursor"
+    next_url = "https://graph.facebook.com/v27.0/page-1_post-2/comments?after=cursor"
     provider._request = MagicMock(
         side_effect=[
             _resp(

@@ -21,8 +21,9 @@ from apps.social_accounts.models import SocialAccount
 from providers import get_provider
 from providers.exceptions import ProviderError, QuotaExceededError, TokenExpiredError
 from providers.google_errors import google_error_reasons
+from providers.meta_messaging import META_DM_PLATFORMS
 
-from .conversations import inherit_dm_assignee
+from .conversations import inherit_dm_assignee, inherit_outbound_status
 from .models import InboxMessage, InboxSLAConfig
 from .sentiment import analyze_sentiment
 from .youtube_cadence import YouTubeCadence
@@ -325,7 +326,7 @@ class InboxSyncEngine:
         imported: bool = False,
         started_at=None,
         next_page_token: str | None = None,
-        instagram_dm_poll_state: dict | None = None,
+        meta_dm_poll_state: dict | None = None,
         routine_state: tuple[str, object, int, object] | None = None,
     ) -> None:
         """Record that this account has been polled, so the floor can hold it off.
@@ -343,9 +344,10 @@ class InboxSyncEngine:
         now = timezone.now()
         fields = ["inbox_last_polled_at"]
         account.inbox_last_polled_at = now
-        if imported and account.platform == "instagram" and instagram_dm_poll_state is not None:
-            account.instagram_dm_poll_state = instagram_dm_poll_state
-            fields.append("instagram_dm_poll_state")
+        if imported and account.platform in META_DM_PLATFORMS and meta_dm_poll_state is not None:
+            account.meta_dm_poll_state = meta_dm_poll_state
+            account.meta_dm_last_synced_at = now
+            fields.extend(["meta_dm_poll_state", "meta_dm_last_synced_at"])
         if routine_state is not None:
             (
                 account.inbox_routine_cursor,
@@ -390,6 +392,7 @@ class InboxSyncEngine:
         cadence=None,
         min_poll_seconds=None,
         respect_cap=False,
+        force_history=False,
     ):
         """Sync messages for a single social account.
 
@@ -405,8 +408,13 @@ class InboxSyncEngine:
 
         try:
             credentials = _resolve_publish_credentials(account)
-            if account.platform == "instagram":
-                credentials["instagram_dm_poll_state"] = account.instagram_dm_poll_state
+            if account.platform in META_DM_PLATFORMS:
+                state = account.meta_dm_poll_state or {}
+                # A manual refresh restarts a completed walk, but resumes an
+                # unfinished import. A refreshed grant can expose older chats.
+                if force_history and not (state.get("conversations") or state.get("conversation_after")):
+                    state = {}
+                credentials["meta_dm_poll_state"] = state
             provider = get_provider(account.platform, credentials)
         except ValueError:
             logger.warning("No provider for platform %s", account.platform)
@@ -566,6 +574,8 @@ class InboxSyncEngine:
             # backfill_inbox seeds explicit history silently (notify=False).
             is_backlog = msg.message_type not in seen_types and not imported_before
             notify_new = (not is_backlog or _is_recent(msg.timestamp)) and id(msg) not in history_message_ids
+            if account.platform in META_DM_PLATFORMS and msg.message_type == "dm":
+                notify_new = _is_recent(msg.timestamp) and msg.extra.get("direction") != "outbound"
             self._upsert_message(
                 account,
                 msg,
@@ -595,7 +605,7 @@ class InboxSyncEngine:
             imported=True,
             started_at=poll_started_at,
             next_page_token=next_page_token,
-            instagram_dm_poll_state=getattr(messages, "poll_state", None),
+            meta_dm_poll_state=getattr(messages, "poll_state", None),
             routine_state=routine_state,
         )
 
@@ -785,6 +795,13 @@ class InboxSyncEngine:
         )
         if not created:
             defaults["extra"] = {**(obj.extra or {}), **defaults["extra"]}
+            if (
+                msg.message_type == "dm"
+                and account.platform in META_DM_PLATFORMS
+                and defaults["sender_name"] == defaults["sender_handle"]
+                and obj.sender_name
+            ):
+                defaults["sender_name"] = obj.sender_name
             if (obj.extra or {}).get("is_deleted"):
                 defaults["body"] = ""
                 defaults["extra"].update(is_deleted=True, attachments=[])
@@ -795,7 +812,9 @@ class InboxSyncEngine:
             obj.sentiment = analyze_sentiment(obj.body)
             obj.save(update_fields=["sentiment"])
             inherit_dm_assignee(obj)
-            if notify:
+            if msg.extra.get("direction") == "outbound":
+                inherit_outbound_status(obj)
+            elif notify:
                 self._notify_new_message(obj)
 
     def _notify_new_message(self, message):
@@ -829,11 +848,15 @@ class InboxSyncEngine:
 
         for config in configs:
             threshold = timezone.now() - timedelta(minutes=config.target_response_minutes)
-            overdue_messages = InboxMessage.objects.filter(
-                workspace=config.workspace,
-                status__in=[InboxMessage.Status.UNREAD, InboxMessage.Status.OPEN],
-                received_at__lte=threshold,
-            ).exclude(extra__has_key="sla_notified")
+            overdue_messages = (
+                InboxMessage.objects.filter(
+                    workspace=config.workspace,
+                    status__in=[InboxMessage.Status.UNREAD, InboxMessage.Status.OPEN],
+                    received_at__lte=threshold,
+                )
+                .exclude(extra__has_key="sla_notified")
+                .exclude(extra__contains={"direction": "outbound"})
+            )
 
             for message in overdue_messages:
                 self._notify_sla_overdue(message, config)
@@ -875,7 +898,7 @@ _OPEN_SYNC_PRIORITY = 10
 def _open_sync_accounts(workspace_id, account_ids=None):
     accounts = SocialAccount.objects.filter(
         workspace_id=workspace_id,
-        platform="youtube",
+        platform__in=("youtube", *META_DM_PLATFORMS),
         connection_status=SocialAccount.ConnectionStatus.CONNECTED,
     )
     if account_ids is not None:
@@ -884,8 +907,10 @@ def _open_sync_accounts(workspace_id, account_ids=None):
 
 
 @background(schedule=0)
-def sync_workspace_inbox_now(workspace_id: str, account_ids: list[str] | None = None, respect_cap: bool = False):
-    """Poll this workspace's YouTube channels now, for someone opening the inbox.
+def sync_workspace_inbox_now(
+    workspace_id: str, account_ids: list[str] | None = None, respect_cap: bool = False, force: bool = False
+):
+    """Poll this workspace's YouTube and Meta channels for an inbox visit or manual refresh.
 
     Routine polls of a quiet channel can be hours apart (``youtube_cadence``);
     this is what keeps that invisible. It skips a channel polled in the last
@@ -905,14 +930,15 @@ def sync_workspace_inbox_now(workspace_id: str, account_ids: list[str] | None = 
             engine._sync_account(
                 account,
                 budget=budget,
-                min_poll_seconds=settings.INBOX_OPEN_SYNC_MIN_SECONDS,
+                min_poll_seconds=0 if force else settings.INBOX_OPEN_SYNC_MIN_SECONDS,
                 respect_cap=respect_cap,
+                force_history=force,
             )
         except Exception:
             logger.exception("Inbox sync on open failed for account %s", account.id)
 
 
-def request_inbox_sync(workspace_id, *, account_ids=None, respect_cap: bool = False) -> bool:
+def request_inbox_sync(workspace_id, *, account_ids=None, respect_cap: bool = False, force: bool = False) -> bool:
     """Queue ``sync_workspace_inbox_now`` when one of the workspace's channels is due.
 
     Called on opening the inbox in the web app, and on the first page of an
@@ -925,15 +951,22 @@ def request_inbox_sync(workspace_id, *, account_ids=None, respect_cap: bool = Fa
     """
     try:
         ids = sorted(str(pk) for pk in account_ids) if account_ids is not None else None
-        due = _open_sync_accounts(workspace_id, ids).exclude(
-            inbox_last_polled_at__gt=timezone.now() - timedelta(seconds=settings.INBOX_OPEN_SYNC_MIN_SECONDS)
-        )
+        due = _open_sync_accounts(workspace_id, ids)
+        if not force:
+            due = due.exclude(
+                inbox_last_polled_at__gt=timezone.now() - timedelta(seconds=settings.INBOX_OPEN_SYNC_MIN_SECONDS)
+            )
         if not due.exists():
             return False
         # Ahead of queued routine work on the one general worker slot: someone
         # may be waiting on it (the web page reloads its list once it is done).
         sync_workspace_inbox_now(
-            str(workspace_id), ids, respect_cap, priority=_OPEN_SYNC_PRIORITY, remove_existing_tasks=True
+            str(workspace_id),
+            ids,
+            respect_cap,
+            **({"force": True} if force else {}),
+            priority=_OPEN_SYNC_PRIORITY,
+            remove_existing_tasks=True,
         )
         return True
     except Exception:

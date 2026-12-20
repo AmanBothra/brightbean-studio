@@ -168,9 +168,10 @@ class SocialAccount(models.Model):
     inbox_routine_since = models.DateTimeField(blank=True, null=True)
     inbox_routine_polls = models.PositiveSmallIntegerField(default=0)
     inbox_routine_newest = models.DateTimeField(blank=True, null=True)
-    # Resume bounded Facebook Login Instagram DM walks across worker restarts.
+    # Resume bounded Facebook Messenger and Instagram DM walks across worker restarts.
     # Contains only object IDs/cursors, never OAuth tokens or message bodies.
-    instagram_dm_poll_state = models.JSONField(default=dict, blank=True)
+    meta_dm_poll_state = models.JSONField(default=dict, blank=True)
+    meta_dm_last_synced_at = models.DateTimeField(blank=True, null=True)
 
     objects = WorkspaceScopedManager()
 

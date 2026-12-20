@@ -69,7 +69,7 @@ def test_get_user_pages_returns_linked_instagram_business_accounts():
     ]
     provider._request.assert_called_once()
     call_args = provider._request.call_args
-    assert call_args.args == ("GET", "https://graph.facebook.com/v25.0/me/accounts")
+    assert call_args.args == ("GET", "https://graph.facebook.com/v27.0/me/accounts")
     assert call_args.kwargs["access_token"] == "user-token"
     assert call_args.kwargs["params"] == {
         "fields": (
@@ -205,7 +205,7 @@ def test_account_metrics_use_current_instagram_insights_metrics():
         [
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/ig-1/insights",
+                "https://graph.facebook.com/v27.0/ig-1/insights",
                 access_token="page-token",
                 params={
                     "metric": "reach",
@@ -216,7 +216,7 @@ def test_account_metrics_use_current_instagram_insights_metrics():
             ),
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/ig-1/insights",
+                "https://graph.facebook.com/v27.0/ig-1/insights",
                 access_token="page-token",
                 params={
                     "metric": "views",
@@ -228,7 +228,7 @@ def test_account_metrics_use_current_instagram_insights_metrics():
             ),
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/ig-1/insights",
+                "https://graph.facebook.com/v27.0/ig-1/insights",
                 access_token="page-token",
                 params={
                     "metric": "accounts_engaged",
@@ -240,7 +240,7 @@ def test_account_metrics_use_current_instagram_insights_metrics():
             ),
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/ig-1/insights",
+                "https://graph.facebook.com/v27.0/ig-1/insights",
                 access_token="page-token",
                 params={
                     "metric": "total_interactions",
@@ -252,7 +252,7 @@ def test_account_metrics_use_current_instagram_insights_metrics():
             ),
             call(
                 "GET",
-                "https://graph.facebook.com/v25.0/ig-1",
+                "https://graph.facebook.com/v27.0/ig-1",
                 access_token="page-token",
                 params={"fields": "id,username,name,profile_picture_url,followers_count,media_count"},
             ),
@@ -338,7 +338,7 @@ def test_instagram_login_account_metrics_use_current_insights_metrics():
         [
             call(
                 "GET",
-                "https://graph.instagram.com/v25.0/me/insights",
+                "https://graph.instagram.com/v27.0/me/insights",
                 access_token="ig-token",
                 params={
                     "metric": "reach",
@@ -349,7 +349,7 @@ def test_instagram_login_account_metrics_use_current_insights_metrics():
             ),
             call(
                 "GET",
-                "https://graph.instagram.com/v25.0/me/insights",
+                "https://graph.instagram.com/v27.0/me/insights",
                 access_token="ig-token",
                 params={
                     "metric": "views",
@@ -361,7 +361,7 @@ def test_instagram_login_account_metrics_use_current_insights_metrics():
             ),
             call(
                 "GET",
-                "https://graph.instagram.com/v25.0/me/insights",
+                "https://graph.instagram.com/v27.0/me/insights",
                 access_token="ig-token",
                 params={
                     "metric": "accounts_engaged",
@@ -373,7 +373,7 @@ def test_instagram_login_account_metrics_use_current_insights_metrics():
             ),
             call(
                 "GET",
-                "https://graph.instagram.com/v25.0/me/insights",
+                "https://graph.instagram.com/v27.0/me/insights",
                 access_token="ig-token",
                 params={
                     "metric": "total_interactions",
@@ -385,7 +385,7 @@ def test_instagram_login_account_metrics_use_current_insights_metrics():
             ),
             call(
                 "GET",
-                "https://graph.instagram.com/v25.0/me",
+                "https://graph.instagram.com/v27.0/me",
                 access_token="ig-token",
                 params={"fields": "user_id,username,name,profile_picture_url,followers_count,media_count"},
             ),
@@ -429,14 +429,14 @@ IG_LOGIN_CREDS = {"client_id": "id", "client_secret": "secret", "ig_user_id": "i
 IG_PROVIDERS = [
     pytest.param(
         lambda: InstagramProvider(IG_CREDS),
-        "https://graph.facebook.com/v25.0",
-        "https://graph.facebook.com/v25.0/ig-1/media",
+        "https://graph.facebook.com/v27.0",
+        "https://graph.facebook.com/v27.0/ig-1/media",
         id="facebook-login",
     ),
     pytest.param(
         lambda: InstagramLoginProvider(IG_LOGIN_CREDS),
-        "https://graph.instagram.com/v25.0",
-        "https://graph.instagram.com/v25.0/me/media",
+        "https://graph.instagram.com/v27.0",
+        "https://graph.instagram.com/v27.0/me/media",
         id="instagram-login",
     ),
 ]
@@ -922,7 +922,7 @@ def test_subscribing_targets_the_instagram_user_with_instagram_fields():
     assert provider.subscribe_webhooks("token", "ig-1") is True
 
     args, kwargs = provider._request.call_args
-    assert args[1] == "https://graph.facebook.com/v25.0/ig-1/subscribed_apps"
+    assert args[1] == "https://graph.facebook.com/v27.0/ig-1/subscribed_apps"
     sent = set(kwargs["params"]["subscribed_fields"].split(","))
     assert sent == {"comments", "mentions"}
     assert not sent & PAGE_ONLY_WEBHOOK_FIELDS
@@ -1017,12 +1017,12 @@ def test_comment_poll_keeps_the_author_when_only_replies_are_rejected(make_provi
 IG_PUBLISHERS = [
     pytest.param(
         lambda: InstagramProvider(IG_CREDS),
-        "https://graph.facebook.com/v25.0/ig-1/media",
+        "https://graph.facebook.com/v27.0/ig-1/media",
         id="facebook-login",
     ),
     pytest.param(
         lambda: InstagramLoginProvider(IG_LOGIN_CREDS),
-        "https://graph.instagram.com/v25.0/me/media",
+        "https://graph.instagram.com/v27.0/me/media",
         id="instagram-login",
     ),
 ]
