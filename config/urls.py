@@ -110,7 +110,7 @@ if settings.INTELLIGENCE_ENABLED:
 # User-uploaded media.
 #
 # Gated on SERVE_MEDIA, not DEBUG: under config.settings.production with
-# STORAGE_BACKEND=local the uploads on disk have no other route, so every
+# USE_S3=false the uploads on disk have no other route, so every
 # {{ asset.file.url }} 404s *and* the absolute URLs apps/publisher/engine.py
 # hands to Instagram, Threads, Facebook, Pinterest and Google Business (which
 # fetch media server-side, with no byte-upload fallback) are unfetchable.
@@ -145,14 +145,14 @@ PUBLIC_MEDIA_PREFIXES = (
 # anyway, through a validator gap or an upload stored before one was closed,
 # this keeps a direct visit from executing script on the app's origin. It does
 # not affect embedding: a response's CSP only governs that response as a
-# document. Keep in step with the Caddyfile's /media/ block.
+# document. Apply the same headers if a proxy serves uploads.
 MEDIA_CONTENT_SECURITY_POLICY = "script-src 'none'"
 
 
 def serve_public_media(request, path, document_root=None):
     """``django.views.static.serve`` plus the headers that keep an upload inert."""
     response = serve(request, path, document_root=document_root)
-    # django-csp leaves a CSP header the view already set alone, so this policy
+    # Django leaves a CSP header the view already set alone, so this policy
     # replaces the page one rather than merging with its script-src 'self'.
     response["Content-Security-Policy"] = MEDIA_CONTENT_SECURITY_POLICY
     response["X-Content-Type-Options"] = "nosniff"
@@ -175,7 +175,7 @@ def media_urlpatterns():
     if not prefix:
         # An empty prefix compiles to ^(?P<path>.*)$ — a catch-all appended
         # after every real route, serving whatever it matches out of the
-        # process CWD. With STORAGE_BACKEND=s3, MEDIA_URL is never assigned and
+        # process CWD. With USE_S3=true, MEDIA_URL is never assigned and
         # Django normalises the empty default to "/", so this guard is what
         # keeps a misconfigured deployment from handing out the repo it runs
         # from (GET /.env, /requirements.txt, ...).

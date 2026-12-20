@@ -19,6 +19,7 @@ from django.http import HttpRequest
 from apps.api.models import IdempotencyRecord
 from apps.api.usage import record_usage
 from apps.api_keys.models import ApiKey, ApiKeyAuditLog
+from apps.common.client_ip import client_ip as _client_ip
 from apps.mcp.tools import is_read_only_tool
 
 # ---------------------------------------------------------------------------
@@ -106,20 +107,6 @@ def _keeps_audit_row(request: HttpRequest, *, action: str, status_code: int) -> 
             return False
         return not is_read_only_tool(action.removeprefix(_MCP_TOOL_CALL_PREFIX))
     return (request.method or "GET").upper() not in _READ_METHODS
-
-
-def _client_ip(request: HttpRequest) -> str | None:
-    """Delegate to the canonical, proxy-trust-aware implementation.
-
-    Originally a duplicate of the same logic in ``apps/api/limits.py`` —
-    deliberately collapsed so the trust policy (``BB_TRUSTED_PROXIES``)
-    lives in exactly one place. The two call sites (audit log and
-    throttle) MUST agree on the IP they record vs throttle; a divergence
-    would let one tier honour a spoofed XFF the other ignored.
-    """
-    from apps.api.limits import _client_ip as _canonical
-
-    return _canonical(request)
 
 
 # ---------------------------------------------------------------------------

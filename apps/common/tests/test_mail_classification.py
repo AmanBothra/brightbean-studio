@@ -21,11 +21,13 @@ from apps.organizations.models import Organization
 
 
 def budgeted(**limits):
-    """Put the wrapper back in the path — Django's test setup pins EMAIL_BACKEND
+    """Put the wrapper back in the path — Django's test setup pins MAILERS
     to locmem — with every cap off unless the test names it."""
     settings = {
-        "EMAIL_BACKEND": "apps.common.mail.BudgetedEmailBackend",
-        "EMAIL_INNER_BACKEND": "django.core.mail.backends.locmem.EmailBackend",
+        "MAILERS": {
+            "default": {"BACKEND": "apps.common.mail.BudgetedEmailBackend"},
+            "delivery": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"},
+        },
         "EMAIL_SENDING_ENABLED": True,
         "EMAIL_DAILY_SEND_LIMIT": -1,
         "EMAIL_RECIPIENT_HOURLY_LIMIT": -1,
@@ -39,9 +41,7 @@ def burn_the_hourly_allowance(address, n):
     from django.core.mail import EmailMultiAlternatives
 
     for i in range(n):
-        EmailMultiAlternatives(subject=f"noise {i}", body="b", from_email="noreply@example.com", to=[address]).send(
-            fail_silently=False
-        )
+        EmailMultiAlternatives(subject=f"noise {i}", body="b", from_email="noreply@example.com", to=[address]).send()
 
 
 @pytest.fixture

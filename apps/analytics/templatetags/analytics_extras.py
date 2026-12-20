@@ -21,7 +21,7 @@ def fmt_metric(value, kind: str = "count") -> str:
         return "—"
     try:
         v = float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return "0"
     if kind == "percent":
         return f"{v:.1f}%"
@@ -43,7 +43,7 @@ def fmt_signed(value) -> str:
     """Signed percentage delta with one decimal, no zero sign."""
     try:
         v = float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return "0%"
     if v == 0:
         return "0%"
@@ -102,7 +102,7 @@ def delta_color(value) -> str:
     """Tailwind-style color name based on a positive/negative/zero delta."""
     try:
         v = float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return "neutral"
     if v == 0:
         return "neutral"

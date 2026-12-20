@@ -102,7 +102,7 @@ class EncryptedJSONField(models.TextField):
         if isinstance(value, str):
             try:
                 return json.loads(value)
-            except (json.JSONDecodeError, ValueError):
+            except json.JSONDecodeError, ValueError:
                 # Value is likely already-encrypted ciphertext from the DB,
                 # which will be handled by from_db_value. Return as-is.
                 return value

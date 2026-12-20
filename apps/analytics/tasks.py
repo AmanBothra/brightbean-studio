@@ -645,7 +645,7 @@ def _sync_account_metrics(
 
         try:
             sync_channel_reports(account, provider, access_token, force=force_today)
-        except (QuotaExceededError, TokenExpiredError):
+        except QuotaExceededError, TokenExpiredError:
             raise
         except Exception as exc:
             _record_analytics_error(account, exc, provider)
@@ -678,7 +678,7 @@ def _sync_account_metrics(
             metrics = provider.get_account_metrics(access_token, (start, end))
         except NotImplementedError:
             return
-        except (QuotaExceededError, TokenExpiredError):
+        except QuotaExceededError, TokenExpiredError:
             # These are account-wide outcomes. Let _sync_one_account trip the
             # quota breaker or flag the token instead of turning them into a
             # per-day warning that the hourly cron quietly forgets.
@@ -771,7 +771,7 @@ def _sync_youtube_post_analytics(
         per_video = provider.get_post_analytics(access_token, post_ids, (start, end), deadline=deadline)
     except NotImplementedError:
         return
-    except (QuotaExceededError, TokenExpiredError):
+    except QuotaExceededError, TokenExpiredError:
         # The Analytics API failure applies to the account, not to each video.
         # The caller owns breaker/reconnect handling and must see it.
         raise
@@ -929,7 +929,7 @@ def _sync_post_metrics(post, on_date: dt_date, *, provider=None, access_token: s
         metrics = provider.get_post_metrics(access_token, post.platform_post_id)
     except NotImplementedError:
         return
-    except (QuotaExceededError, TokenExpiredError):
+    except QuotaExceededError, TokenExpiredError:
         raise
     except Exception as exc:
         _record_analytics_error(account, exc, provider)
@@ -1017,7 +1017,7 @@ def _sync_account_posts(
             metrics_by_id = provider.get_post_metrics_batch(access_token, list(by_platform_id))
         except NotImplementedError:
             return synced, failed, api_calls - 1
-        except (QuotaExceededError, TokenExpiredError):
+        except QuotaExceededError, TokenExpiredError:
             # A quota or token failure is not a fact about this chunk. Leave all
             # post state untouched and let the account-level handler decide.
             raise
@@ -1125,7 +1125,7 @@ def _sync_account_posts_individually(
             metrics = provider.get_post_metrics(access_token, post.platform_post_id)
         except NotImplementedError:
             return synced, failed, api_calls
-        except (QuotaExceededError, TokenExpiredError):
+        except QuotaExceededError, TokenExpiredError:
             raise
         except Exception as exc:
             api_calls += 1
@@ -1162,7 +1162,7 @@ def _looks_like_uuid(value: str) -> bool:
         return False
     try:
         UUID(str(value))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
     return True
 

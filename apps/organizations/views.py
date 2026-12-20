@@ -247,7 +247,7 @@ def cross_workspace_calendar(request):
     if target_date_str:
         try:
             target_date = date.fromisoformat(target_date_str)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             target_date = date.today()
     else:
         target_date = date.today()

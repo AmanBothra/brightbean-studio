@@ -93,7 +93,7 @@ def _get_workspace(request, workspace_id):
 def _is_valid_uuid(value):
     try:
         uuid.UUID(value)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return False
     return True
 
@@ -160,7 +160,7 @@ def _match_scope(children, scope):
         return list(children)
     try:
         wanted = uuid.UUID(str(scope))
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return []
     return [pp for pp in children if pp.social_account_id == wanted]
 
@@ -797,7 +797,7 @@ def _resolve_template_data(template_id, workspace):
     # Built-in templates use numeric IDs.
     try:
         numeric_id = int(template_id)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         numeric_id = None
     if numeric_id is not None:
         from apps.composer.builtin_templates import TEMPLATES as BUILTIN_TEMPLATES
@@ -812,7 +812,7 @@ def _resolve_template_data(template_id, workspace):
     # Fall back to PostTemplate UUID lookup.
     try:
         tpl = PostTemplate.objects.get(id=template_id, workspace=workspace)
-    except (PostTemplate.DoesNotExist, ValidationError):
+    except PostTemplate.DoesNotExist, ValidationError:
         return None
     return tpl.template_data
 
@@ -1188,7 +1188,7 @@ def _base_content_snapshot(post):
     own_media = (
         sorted(
             (str(pp.social_account_id), tuple(pp.media_override_ids))
-            for pp in post.platform_posts.exclude(platform_specific_media=None).only(
+            for pp in post.platform_posts.filter(platform_specific_media__isnull=False).only(
                 "social_account_id", "platform_specific_media"
             )
             if pp.media_override_ids
@@ -1571,7 +1571,7 @@ def save_post(request, workspace_id, post_id=None):
         end_date_str = request.POST.get("recurrence_end_date", "")
         try:
             interval_val = int(interval_str)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             interval_val = 1
         end_date_val = None
         if end_date_str:
@@ -1579,7 +1579,7 @@ def save_post(request, workspace_id, post_id=None):
                 from datetime import date as date_cls
 
                 end_date_val = date_cls.fromisoformat(end_date_str)
-            except (ValueError, TypeError):
+            except ValueError, TypeError:
                 pass
         RecurrenceRule.objects.update_or_create(
             post=post,
@@ -1933,7 +1933,7 @@ def preview(request, workspace_id):
             post_obj = Post.objects.get(id=post_id_str, workspace=workspace)
             for att in post_obj.media_attachments.select_related("media_asset").all():
                 media_items.append(_preview_media_item(att.media_asset))
-        except (Post.DoesNotExist, ValidationError, ValueError):
+        except Post.DoesNotExist, ValidationError, ValueError:
             pass
 
     if not media_items:
@@ -2454,7 +2454,7 @@ def unsplash_search(request, workspace_id):
             for p in data.get("results", [])
         ]
         total = data.get("total", 0)
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except ValueError, KeyError, TypeError, AttributeError:
         return JsonResponse({"error": "Unexpected response from Unsplash. Try again."}, status=502)
     return JsonResponse({"results": results, "total": total})
 
@@ -2478,7 +2478,7 @@ def unsplash_import(request, workspace_id, post_id=None):
     try:
         payload = json.loads(request.body)
         photos = payload["photos"]
-    except (json.JSONDecodeError, KeyError, TypeError):
+    except json.JSONDecodeError, KeyError, TypeError:
         return JsonResponse({"error": "Invalid request body"}, status=400)
 
     if not isinstance(photos, list) or not photos:
@@ -3189,7 +3189,7 @@ def _parse_media_asset_ids(raw_ids):
             continue
         try:
             normalized = str(uuid.UUID(token))
-        except (ValueError, TypeError, AttributeError):
+        except ValueError, TypeError, AttributeError:
             continue
         if normalized in seen:
             continue
@@ -3782,7 +3782,7 @@ def idea_group_reorder(request, workspace_id):
     try:
         data = json.loads(request.body)
         order = data.get("order", [])
-    except (json.JSONDecodeError, AttributeError):
+    except json.JSONDecodeError, AttributeError:
         return HttpResponse("Invalid JSON.", status=400)
 
     if not order:
@@ -4371,7 +4371,7 @@ def _normalize_selected_feed_id(selected_feed_id, feeds):
 def _coerce_positive_int(value, default=0):
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return default
     return parsed if parsed >= 0 else default
 

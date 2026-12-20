@@ -374,7 +374,7 @@ Manage the API credentials (app IDs, app secrets, callback URLs) needed to conne
   - `PLATFORM_GOOGLE_CLIENT_ID` / `PLATFORM_GOOGLE_CLIENT_SECRET` (shared by YouTube and Google Business Profile)
   - `PLATFORM_PINTEREST_APP_ID` / `PLATFORM_PINTEREST_APP_SECRET`
 - On application startup, the system reads these environment variables and populates the `PlatformCredential` records for a special system-level "cloud" organization context. If an environment variable is missing or empty, that platform is marked as "Coming soon" in the social account connection flow.
-- Developers must never commit these credentials to source control. In production, credentials are injected via the hosting platform's secrets management (e.g., Heroku config vars, AWS Secrets Manager, Docker secrets, Kubernetes secrets).
+- Developers must never commit these credentials to source control. In production, credentials are injected via the hosting platform's secrets management (e.g., Heroku config vars, AWS Secrets Manager, Kubernetes secrets).
 - Callback/redirect URIs for the cloud version are hardcoded to the cloud app's domain (e.g., `https://app.platform.com/auth/callback/{platform}`). Developers configure these URIs in each platform's developer console when setting up the shared app.
 - If a platform's credentials need to be rotated, the developer updates the environment variable and restarts the application. Existing user OAuth tokens remain valid until they expire.
 
@@ -1556,7 +1556,7 @@ Generate branded PDF reports for client delivery. Reports combine analytics data
 - "Generate Report" button produces a rendered report.
 - Preview: the report is rendered as HTML in a preview pane.
 - Export options: download as PDF, download raw data as CSV.
-- PDF generation: server-side rendering using WeasyPrint (Python-native HTML-to-PDF library). Charts are pre-rendered as SVG images and embedded in the HTML template before PDF conversion. WeasyPrint is chosen over headless browser solutions (Playwright, Puppeteer) because it adds no external binary dependencies, keeps the Docker image small, and integrates natively with Django templates. CSS limitations (no flexbox/grid in WeasyPrint) are handled by using table-based and float-based layouts in report templates only. If WeasyPrint's CSS support proves insufficient for complex layouts in future iterations, a migration path to a headless browser renderer is available but not required at launch.
+- PDF generation: server-side rendering using WeasyPrint (Python-native HTML-to-PDF library). Charts are pre-rendered as SVG images and embedded in the HTML template before PDF conversion. WeasyPrint is chosen over headless browser solutions (Playwright, Puppeteer) because it adds no external binary dependencies, keeps the deployment small, and integrates natively with Django templates. CSS limitations (no flexbox/grid in WeasyPrint) are handled by using table-based and float-based layouts in report templates only. If WeasyPrint's CSS support proves insufficient for complex layouts in future iterations, a migration path to a headless browser renderer is available but not required at launch.
 
 **Scheduled Reports:**
 - Users can configure a report to auto-generate on a schedule: weekly (every Monday), biweekly, monthly (1st of each month).

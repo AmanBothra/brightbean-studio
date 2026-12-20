@@ -32,7 +32,7 @@ def _stored_names_containing(fragment):
         current = pending.pop()
         try:
             dirs, files = default_storage.listdir(current)
-        except (FileNotFoundError, OSError):
+        except FileNotFoundError, OSError:
             continue
         pending.extend(f"{current}/{d}" for d in dirs)
         found.extend(f for f in files if fragment in f)

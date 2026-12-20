@@ -2312,7 +2312,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script nonce="{{ request.csp_nonce }}">
+<script nonce="{{ csp_nonce }}">
   // Reviewer approve / request-changes return 204 + toast + approvalAction. Let the
   // toast show, then reload so the status banner and history reflect the new state.
   document.body.addEventListener('approvalAction', function () {
@@ -2324,7 +2324,7 @@
 {{ platform_extras|json_script:"composer-platform-extras" }}
 {{ media_items|json_script:"composer-media-items" }}
 {{ platform_overrides|json_script:"composer-platform-overrides" }}
-<script nonce="{{ request.csp_nonce }}">
+<script nonce="{{ csp_nonce }}">
 // Instagram collaborators, checked as providers/instagram_publish.py does
 // (clean_collaborators / collaborators_error) so a name Instagram would refuse
 // shows up while typing. The save validates again on the server.

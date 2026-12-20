@@ -51,7 +51,7 @@ def _verify(request, secret: str) -> bool:
         if abs(time.time() - int(timestamp)) > MAX_TIMESTAMP_SKEW_SECONDS:
             logger.warning("Resend webhook: timestamp outside the accepted window")
             return False
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
 
     # Resend's secrets are published as "whsec_<base64>"; the bytes after the

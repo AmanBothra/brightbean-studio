@@ -236,7 +236,7 @@ def inspect_uploaded_object(pending) -> dict:
             raise ValidationError(errors)
         mime = sniff_mime(io.BytesIO(head)) or ""
         enforce_storage_quota(pending.organization, size)
-    except (ValidationError, StorageQuotaExceededError):
+    except ValidationError, StorageQuotaExceededError:
         with contextlib.suppress(Exception):
             delete_object(key)
         raise
@@ -382,7 +382,7 @@ def _check_post_references(asset):
         scope = {"post__workspace__organization_id": asset.organization_id}
     own_media_rows = (
         PlatformPost.objects.filter(status__in=in_flight, **scope)
-        .exclude(platform_specific_media=None)
+        .filter(platform_specific_media__isnull=False)
         .select_related("post")
         .only("platform_specific_media", "post__id", "post__caption")
     )
@@ -959,7 +959,7 @@ def _json_referenced_asset_ids_python():
         if extra.get("cover_image_asset_id"):
             referenced.add(_to_uuid(extra["cover_image_asset_id"]))
 
-    for pp in PlatformPost.objects.exclude(platform_specific_media=None).only("platform_specific_media"):
+    for pp in PlatformPost.objects.filter(platform_specific_media__isnull=False).only("platform_specific_media"):
         if isinstance(pp.platform_specific_media, list):
             for val in pp.platform_specific_media:
                 referenced.add(_to_uuid(val))
@@ -979,5 +979,5 @@ def _to_uuid(val):
         return None
     try:
         return uuid.UUID(str(val))
-    except (ValueError, AttributeError):
+    except ValueError, AttributeError:
         return None

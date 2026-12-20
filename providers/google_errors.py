@@ -107,7 +107,7 @@ def next_google_quota_reset(now: datetime | None = None) -> datetime:
 
     try:
         pacific = ZoneInfo(_QUOTA_RESET_TZ)
-    except (ZoneInfoNotFoundError, KeyError):
+    except ZoneInfoNotFoundError, KeyError:
         return _next_utc_hour(now, _QUOTA_RESET_FALLBACK_UTC_HOUR)
 
     local = now.astimezone(pacific)

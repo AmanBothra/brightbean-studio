@@ -400,7 +400,7 @@ ticked (see the `sel` Alpine store).{% endcomment %}
 {% endblock %}
 
 {% block extra_js %}
-<script nonce="{{ request.csp_nonce }}">
+<script nonce="{{ csp_nonce }}">
 /* Surface a rejected request through the shared toast host
    (approvals/partials/_toasts.html), which listens for a `showToast` event on
    document.body. These endpoints are called with fetch(), not htmx, so the

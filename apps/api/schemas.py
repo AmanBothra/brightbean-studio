@@ -452,7 +452,7 @@ def _safe_file_url(file_field) -> str:
         return ""
     try:
         return file_field.url or ""
-    except (ValueError, AttributeError):
+    except ValueError, AttributeError:
         return ""
 
 

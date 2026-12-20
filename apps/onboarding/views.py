@@ -8,7 +8,6 @@ import logging
 import secrets
 from datetime import timedelta
 
-from csp.decorators import csp_update
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -23,6 +22,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from django_ratelimit.decorators import ratelimit
 
+from apps.common.csp import allow_form_actions
 from apps.common.mail import transactional
 from apps.credentials.models import PlatformCredential
 from apps.members.decorators import require_permission
@@ -198,7 +198,7 @@ def send_link_email(request, workspace_id, link_id):
     # message by returning 0 rather than raising. Telling someone the link was
     # sent when it was not is how they end up waiting for an email that is never
     # coming.
-    if not msg.send(fail_silently=False):
+    if not msg.send():
         messages.error(
             request,
             "We could not send that link right now. Please try again shortly.",
@@ -292,9 +292,6 @@ def connection_page(request, token):
     )
 
 
-@csp_update(
-    FORM_ACTION="'self' https://accounts.google.com https://www.facebook.com https://api.instagram.com https://www.instagram.com https://threads.net https://www.threads.com https://www.linkedin.com https://www.pinterest.com https://www.tiktok.com"
-)
 @require_POST
 def connection_oauth_start(request, token):
     """Initiate OAuth flow from the connection link page."""
@@ -643,7 +640,7 @@ def connection_bluesky_connect(request, token):
     return redirect("onboarding:connection_page", token=token)
 
 
-@csp_update(FORM_ACTION="'self' https:")
+@allow_form_actions("https:")
 @require_POST
 def connection_mastodon_start(request, token):
     """Initiate Mastodon OAuth from the connection link page."""

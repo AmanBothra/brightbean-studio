@@ -46,7 +46,9 @@ The following are **out of scope**:
 
 - Always change `SECRET_KEY` and `ENCRYPTION_KEY_SALT` from the defaults before deploying
 - Run with `DEBUG=false` in production
-- Use HTTPS (the Docker Compose production setup includes Caddy for auto-HTTPS)
+- Terminate HTTPS at a trusted reverse proxy and restrict direct access to Gunicorn
+- Strip incoming forwarding headers before setting them at the proxy
+- Share a persistent media directory between the web process and worker, or configure S3
 - Keep your instance updated with the latest version
 - Use strong passwords for your PostgreSQL database
 - Restrict database access to the application server only

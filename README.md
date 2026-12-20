@@ -11,8 +11,8 @@
 <p align="center">
   <a href="https://github.com/brightbeanxyz/brightbean-studio/actions/workflows/ci.yml"><img src="https://github.com/brightbeanxyz/brightbean-studio/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
-  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.12%2B-blue.svg" alt="Python 3.12+"></a>
-  <a href="https://www.djangoproject.com/"><img src="https://img.shields.io/badge/Django-5.x-green.svg" alt="Django 5.x"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.14-blue.svg" alt="Python 3.14"></a>
+  <a href="https://www.djangoproject.com/"><img src="https://img.shields.io/badge/Django-6.1-green.svg" alt="Django 6.1"></a>
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@ BrightBean Studio is an open-source, self-hostable social media management platf
 
 It's for people managing many client accounts under one roof who'd rather own their social stack than pay $100–300/month to a SaaS vendor. Every feature is available to every user. No paid tier, no feature gate, no upsell.
 
-A free hosted version is available at [brightbean.xyz/studio](https://brightbean.xyz/studio/). You can also deploy it yourself with a one-click button on Heroku, Render, or Railway, run it on your own VPS via Docker, or run it locally. All platform integrations talk directly to the official first-party APIs using your own developer credentials, so there's no aggregator middleman, no vendor lock-in, and no third party sitting between you and your data.
+A free hosted version is available at [brightbean.xyz/studio](https://brightbean.xyz/studio/). This fork runs on a local machine or self-managed server with PostgreSQL. All platform integrations talk directly to the official first-party APIs using your own developer credentials, so there's no aggregator middleman, no vendor lock-in, and no third party sitting between you and your data.
 
 ## Features
 
@@ -82,167 +82,88 @@ A free hosted version is available at [brightbean.xyz/studio](https://brightbean
 
 ---
 
-### Hosted Version
+## Local development
 
-A free hosted version of Brightbean Studio is available at [brightbean.xyz/studio](https://brightbean.xyz/studio/). It runs the same codebase as this repository, with no setup or maintenance required.
+Use Python 3.14, PostgreSQL 16, Node.js 24 with npm, and FFmpeg with ffprobe.
+The web app and worker share PostgreSQL and the same media directory. Redis is optional.
 
-If you'd rather self-host, choose one of the options below.
+### 1. Prepare the environment
 
-### One-Click Deploy
-
-| Heroku | Render | Railway |
-|:------:|:------:|:-------:|
-| [![Deploy to Heroku](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/brightbeanxyz/brightbean-studio) | [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/brightbeanxyz/brightbean-studio) | [![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/brightbean-studio?referralCode=brightbean) |
-
-After deploying, set these environment variables in your platform's dashboard:
-
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `DJANGO_SETTINGS_MODULE` | Auto-set | `config.settings.production`. Set if deployment config has not placed it. |
-| `SECRET_KEY` | Auto-generated | Django secret key. Set automatically by the deploy button. |
-| `ENCRYPTION_KEY_SALT` | Auto-generated | Encryption salt. Set automatically by the deploy button. |
-| `DATABASE_URL` | Auto-provisioned | PostgreSQL connection string. Set automatically. |
-| `ALLOWED_HOSTS` | Yes | Your app's domain, e.g. `your-app.herokuapp.com` |
-| `APP_URL` | Yes | Full public URL, e.g. `https://your-app.herokuapp.com` |
-| `STORAGE_BACKEND` | No | Set to `s3` for S3/R2 storage. Default: `local`. Heroku, Render, and Railway have ephemeral filesystems, so uploaded files are lost on redeploy without S3. |
-| `SERVE_MEDIA` | No | Only used with `STORAGE_BACKEND=local`. Default: `true`, so Django serves uploads at `/media/`. Those files are served **unauthenticated** — anyone with the path can fetch them. That is required in this mode: Instagram, Threads, Facebook, Pinterest, Google Business and dev.to fetch attachment URLs server-side when publishing, so `/media/` must be publicly reachable. Only the media library, avatars and workspace icons are exposed this way (`PUBLIC_MEDIA_PREFIXES` in `config/urls.py`); comment attachments go through a permission-checked view. Set to `false` only when a reverse proxy or CDN serves those prefixes on the same public path instead. |
-| `CADDY_MEDIA_ROOT` | No | docker-compose only. Where Caddy reads uploads from. Default: `/app/media`. Set to `/var/empty` when `STORAGE_BACKEND=s3` — the `media_data` volume survives the switch and Caddy cannot see `SERVE_MEDIA`, so it would otherwise keep serving whatever uploads were left behind. |
-| `S3_ENDPOINT_URL` | If using S3 | S3-compatible endpoint URL |
-| `S3_ACCESS_KEY_ID` | If using S3 | S3 access key |
-| `S3_SECRET_ACCESS_KEY` | If using S3 | S3 secret key |
-| `S3_BUCKET_NAME` | If using S3 | S3 bucket name |
-| `EMAIL_HOST` | No | SMTP server for sending invitations and password resets |
-| `EMAIL_PORT` | No | SMTP port (default: `587`) |
-| `EMAIL_HOST_USER` | No | SMTP username |
-| `EMAIL_HOST_PASSWORD` | No | SMTP password |
-| `GOOGLE_AUTH_CLIENT_ID` | No | For Google OAuth login. Get from [Google Cloud Console](https://console.cloud.google.com/) → Credentials. |
-| `GOOGLE_AUTH_CLIENT_SECRET` | No | Google OAuth secret |
-| `CUSTOM_SIGNUP_URL` | No | Where "Sign up" links point, e.g. a waitlist or marketing page: the login page's link, the email sent when someone resets the password of an address with no account, and the redirect after an owner deletes their organization. Must be an `http(s)://` URL or a path starting with `/`. Default: the built-in `/accounts/signup/`. With `SIGNUP_MODE=open` that page stays open either way (so your page can link back to it); with `invite` or `closed`, everyone who may not sign up is redirected here instead (see [Restricting Sign-up](#restricting-sign-up)). People with a pending invite are sent to the built-in signup, since only it accepts the invite (except with `closed`, where invites cannot create accounts). |
-| `UNSPLASH_ACCESS_KEY` | No | Enables Unsplash stock-photo search in the composer. Create a free app at [unsplash.com/developers](https://unsplash.com/developers). |
-
-For social media API keys, see [Platform Credentials](#platform-credentials). Full variable reference: `.env.example`.
-
-## Quick Start (Docker)
+From the repository root, create a fresh environment when changing Python versions.
 
 ```bash
-git clone https://github.com/brightbeanxyz/brightbean-studio.git
-cd brightbean-studio
-cp .env.example .env
-```
-
-Edit `.env` - change `DATABASE_URL` to point to the Docker service name:
-
-```
-DATABASE_URL=postgres://postgres:postgres@postgres:5432/brightbean
-```
-
-Then start everything:
-
-```bash
-docker compose up -d --build
-docker compose exec app python manage.py createsuperuser
-```
-
-Database migrations run automatically via the `migrate` Compose service before
-the `app` and `worker` services start, so there is no separate migrate step.
-
-Tailwind compiles automatically via the `tailwind` Compose service. First build
-takes ~60–90 seconds (running `npm install` in a fresh container); subsequent
-starts are instant. Watch progress with `docker compose logs -f tailwind`.
-
-Open http://localhost:8000 - you're running.
-
-
-## Fully Local Development (without Docker)
-
-Run everything natively - no Docker, no PostgreSQL install. Uses SQLite for the database.
-
-### Prerequisites
-
-- Python 3.12+
-- Node.js 20+
-
-### Setup
-
-**1. Clone and configure**
-
-```bash
-git clone https://github.com/brightbeanxyz/brightbean-studio.git
-cd brightbean-studio
-cp .env.example .env
-```
-
-**2. Switch to SQLite**
-
-Open `.env` and replace the `DATABASE_URL` line:
-
-```
-DATABASE_URL=sqlite:///db.sqlite3
-```
-
-That's it - no database server to install or manage.
-
-**3. Set up Python**
-
-```bash
-python3 -m venv .venv
+python3.14 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
+python -m pip check
+test -f .env || cp .env.example .env
+chmod 600 .env
+python -c 'import secrets; print(secrets.token_hex(48)); print(secrets.token_hex(32))'
 ```
 
-**4. Set up Tailwind CSS**
+Save the first value as `SECRET_KEY` and the second as `ENCRYPTION_KEY_SALT` in
+`.env` on first setup. Keep both stable and backed up securely. They protect
+stored platform credentials. Environment variables take priority over the file.
 
-```bash
-cd theme/static_src
-npm install
-cd ../..
+### 2. Create the PostgreSQL database
+
+For a new installation, use an administrator in `psql` and create an application
+role. Skip this step if the role and database already exist. The case of
+`"BrightBean"` matters.
+
+```sql
+CREATE ROLE brightbean_user LOGIN;
+\password brightbean_user
+CREATE DATABASE "BrightBean" OWNER brightbean_user;
 ```
 
-**5. Run database migrations**
+Set `DATABASE_URL=postgres://brightbean_user:REPLACE_ME@127.0.0.1:5432/BrightBean`
+in `.env` with the correct host, port, role and URL-encoded password. Never commit
+the file. Keep `APP_URL=http://localhost:8000` and use the same hostname in the browser.
+
+### 3. Build styles and prepare the schema
 
 ```bash
+(cd theme/static_src && npm ci && npm run build)
+python manage.py check --database default
 python manage.py migrate
+python manage.py migrate --check
 ```
 
-**6. Create your admin account**
+Run `python manage.py createsuperuser` when you need an administrator. The
+example uses invite-only registration. Development email appears in the console.
 
-```bash
-python manage.py createsuperuser
-```
+### 4. Start processes when needed
 
-**7. Start the app (3 terminal tabs)**
+In separate terminals, activate `.venv` and run `python manage.py runserver`
+and `python manage.py run_studio_worker`. The worker handles publishing, inbox
+sync, analytics and media jobs. Use `make tailwind` while editing templates.
+Visit [Studio](http://localhost:8000/) or [Admin](http://localhost:8000/admin/).
+The [health endpoint](http://localhost:8000/health/) checks the web process only.
 
-Tab 1 - Tailwind watcher:
-```bash
-cd theme/static_src && npm run start
-```
+### Storage and integrations
 
-Tab 2 - Django dev server:
-```bash
-source .venv/bin/activate
-python manage.py runserver
-```
-
-Tab 3 - Background worker:
-```bash
-source .venv/bin/activate
-python manage.py run_studio_worker
-```
-
-Open http://localhost:8000 and log in with the superuser you created.
-
-### Daily workflow (Docker-free)
-
-```bash
-source .venv/bin/activate                # activate Python env
-python manage.py runserver               # start web server
-# (open another tab)
-python manage.py run_studio_worker           # start worker
-```
-
-> **Note:** SQLite is fine for local development and small deployments. For production or heavy concurrent usage, switch to PostgreSQL.
+- `USE_S3=false` stores files in `BASE_DIR / "media"` as defined in Django settings.
+  Keep it writable by both the web process and worker.
+- `SERVE_MEDIA=true` exposes only `media_library/`, `avatars/` and
+  `workspaces/icons/` under `/media/` to anyone with the URL. Private attachments
+  must stay behind the application. A reverse proxy serving uploads must enforce
+  the same allowlist, nosniff and script restrictions.
+- To switch to S3, configure `USE_S3=true`, the bucket and region, and
+  credentials or an instance role. Set an endpoint for compatible stores. Copy
+  existing objects separately, verify their keys and stop serving old local URLs.
+- Set up [platform credentials](#platform-credentials) only for the networks you
+  use. External callbacks and some media fetches need a reachable HTTPS origin.
+  Keep debug mode on loopback. Use a private staging deployment for integration tests.
+- Optional settings in [.env.example](.env.example) cover Google login, SMTP,
+  Redis, Sentry, Unsplash, webhooks and hosted Intelligence.
 
 ## Running Tests
+
+Use a local role allowed to create test databases. The test settings reuse
+loopback credentials from `DATABASE_URL`. Override these with `DB_USER`,
+`DB_PASSWORD`, `DB_HOST` and `DB_PORT` for a separate test role. The suite uses
+`config.settings.test` with a dedicated PostgreSQL test database and local media.
 
 ```bash
 pytest
@@ -271,60 +192,49 @@ ruff format .
 
 ## Production Deployment
 
-### Docker Compose on a VPS (recommended)
+Use a separate PostgreSQL database and application role, a persistent media
+directory or S3, and fresh production secrets. Keep `.env` outside public paths.
+Set `DEBUG=false`, explicit `ALLOWED_HOSTS`, an HTTPS `APP_URL` and
+`SIGNUP_MODE=invite` or `closed`. Set `EMAIL_BACKEND_TYPE=smtp` and the mail
+credentials for real delivery. If you use multiple workers, configure a shared
+`REDIS_URL` for consistent cache-based rate limiting.
+
+Set `DJANGO_SETTINGS_MODULE` in the process environment before running management
+commands. Use the same settings for Gunicorn and the Studio worker.
 
 ```bash
-# On your server:
-git clone https://github.com/brightbeanxyz/brightbean-studio.git
-cd brightbean-studio
-cp .env.example .env
-# Edit .env:
-#   SECRET_KEY=<generate a random 50+ char string>
-#   DEBUG=false
-#   ALLOWED_HOSTS=yourdomain.com
-#   APP_URL=https://yourdomain.com
-#   DATABASE_URL=postgres://postgres:<strong-password>@postgres:5432/brightbean
-
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-docker compose exec app python manage.py createsuperuser
+source .venv/bin/activate
+export DJANGO_SETTINGS_MODULE=config.settings.production
+python -m pip install -r requirements.txt
+python -m pip check
+(cd theme/static_src && npm ci && npm run build)
+python manage.py check --deploy --fail-level WARNING
+python manage.py collectstatic --noinput
+python manage.py migrate --plan
+# Take a verified PostgreSQL and media backup before applying changes.
+python manage.py migrate --noinput
+python manage.py migrate --check
 ```
 
-This starts 5 containers: app (Gunicorn), worker, PostgreSQL, Caddy (auto-HTTPS), and a one-shot migrate container that runs database migrations automatically on startup. Edit the `Caddyfile` with your domain.
-
-With the default `STORAGE_BACKEND=local`, Caddy serves uploaded media directly from the `media_data` volume at `/media/`, so large images and video never occupy a Gunicorn worker thread and byte-range requests (video seeking) work. Django's own `/media/` route stays available as the fallback for deployments without this proxy.
-
-To update:
+Manage these as two separate services with your process supervisor.
 
 ```bash
-git pull
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+gunicorn config.wsgi:application --bind 127.0.0.1:8000 --workers 1 --threads 4
+python manage.py run_studio_worker
 ```
 
-### Other Platforms
+Terminate TLS at a trusted proxy and block direct public access to Gunicorn.
+Replace incoming forwarding headers with values from the proxy. Configure
+`BB_TRUSTED_PROXIES` with its exact IPs when forwarding client addresses.
+Review HSTS coverage for all subdomains before deploying. Confirm login, media
+uploads, the worker queue and scheduled jobs after each deployment.
 
-| Platform | Config file | Notes |
-|----------|-------------|-------|
-| **Heroku** | `Procfile` + `app.json` | Deploy-button ready. Must use Basic+ dynos (Eco dynos break the worker). |
-| **Railway** | `railway.toml` | The [one-click template](https://railway.com/deploy/brightbean-studio) provisions three services: web (Gunicorn, runs `migrate` on startup), worker (`python manage.py run_studio_worker`), and managed PostgreSQL. The web service's startup `migrate` fires the `post_migrate` hooks that register the recurring tasks, so scheduling works out of the box. |
-| **Render** | `render.yaml` | Blueprint with web, worker, PostgreSQL. Must use paid tier. |
-
-All platforms with ephemeral filesystems require `STORAGE_BACKEND=s3` - see `.env.example` for S3 configuration.
-
-**Memory sizing.** Importing the app costs roughly 100 MB before it serves a request, and a warmed Gunicorn worker settles near 200 MB - so the shipped command runs a single threaded worker (`--workers 1 --threads 4`), which fits a 512 MB dyno with room for media handling. Raise `--workers` only when you raise the memory to match; a rule of thumb is 250 MB per worker. Do **not** add `--max-requests`: gthread stops heartbeating at the start of the request that trips the counter, so the arbiter kills the worker mid-request once `--timeout` (30s) passes - which drops whichever upload happened to be that request, and uploads here can be up to 1 GB. The `worker` process needs the same headroom: it downloads videos to disk and streams them to the platform, and if it is killed mid-publish (Heroku's R15, an OOM kill, a deploy) the affected post is failed by the confirmation sweep rather than left in limbo.
-
-**One worker, reserved publishing capacity.** `run_studio_worker` runs one process with two task execution threads: one for publishing and publish confirmation, and one for inbox sync, analytics, health checks, media, and maintenance. It claims jobs only when their thread is available and keeps the existing database locks, retries, and repeating schedules. Task logs include dispatch delay and execution duration. The default dispatcher poll interval is one second (`--sleep`). With the shipped publisher and web concurrency limits, peak database demand is 17 connections, below the 20-connection PostgreSQL limit.
-
-**Why Heroku uses `--duration 3600`.** Peak allocations can raise RSS permanently because CPython and glibc retain freed pages. Hourly recycling stops admitting general work first, while publishing continues until that job finishes; the publishing thread then drains and the process exits cleanly. SIGINT/SIGTERM stop admission on both threads and let in-flight work finish, subject to the platform's shutdown grace period. Unfinished jobs retain their locks for normal recovery. Don't go below ~1800s, where Heroku's crash cool-off starts to engage. Docker, Render, and Railway use the command without a duration, so they do not depend on a clean-exit restart policy. The legacy `python manage.py process_tasks` command remains available for rollback.
-
-**`MALLOC_ARENA_MAX`.** glibc gives each thread its own arena (up to 64 MB) capped at `8 x nproc`, and containers report the host's core count, so the cap is effectively unbounded. This app has real thread churn - the publisher builds a fresh pool every 15s and boto3's managed transfer adds ten threads per download - and those arenas are never returned to the OS. On Heroku this is already set to 2 by the repo's `.profile`, which applies to web, worker, the release phase and one-off `heroku run` dynos alike; it is written as a default rather than an override, so a config var still wins if you want to tune it. Deploy targets that build from the `Dockerfile` (Render, Railway, docker-compose) do not read `.profile` - set it in their own environment config if the host is memory-tight.
-
-See `architecture.md` for detailed per-platform instructions and cost breakdowns.
+**One worker, reserved publishing capacity.** `run_studio_worker` runs one process with two task execution threads: one for publishing and publish confirmation, and one for inbox sync, analytics, health checks, media, and maintenance. It claims jobs only when their thread is available and keeps the existing database locks, retries, and repeating schedules. Task logs include dispatch delay and execution duration. The default dispatcher poll interval is one second (`--sleep`). With the shipped publisher and web concurrency limits, peak database demand is 17 connections, so allow headroom above that in your PostgreSQL connection budget.
 
 ### Restricting Sign-up
 
-A self-hosted install has to be reachable from the internet — that is where
-the platforms deliver OAuth callbacks and webhooks — so by default anyone
-who finds the domain can create an account. `SIGNUP_MODE` controls that:
+The example uses `SIGNUP_MODE=invite`. Set it explicitly before making a site public.
+Omitting it keeps open registration for previously configured deployments.
 
 | Value | Who may create an account |
 |---|---|
@@ -371,6 +281,8 @@ being loud about.
 
 ## Project Structure
 
+Start with the [backend knowledge transfer guide](development_specs/backend-kt.md) for a walkthrough of workspace access, publishing, background jobs and troubleshooting. The [backend flow diagram](development_specs/backend-flow.svg) shows how a draft reaches a social account.
+
 ```
 brightbean-studio/
 ├── config/
@@ -400,18 +312,13 @@ brightbean-studio/
 │   └── static_src/
 │       ├── src/styles.css     # Tailwind directives
 │       └── tailwind.config.js
-├── Dockerfile
-├── docker-compose.yml         # Dev: app + worker + postgres
-├── docker-compose.prod.yml    # Prod override: adds Caddy, uses Gunicorn
-├── Caddyfile                  # Reverse proxy + auto-HTTPS config
-├── .env.example               # All environment variables
-├── Procfile                   # Heroku
-├── app.json                   # Heroku deploy button
-├── railway.toml               # Railway config
-└── render.yaml                # Render blueprint
+├── .env.example               # Environment settings
+├── requirements.txt           # Python dependencies
+├── Makefile                   # Local development commands
+└── Procfile                   # Web and worker commands
 ```
 
-> **Settings selection:** The `DJANGO_SETTINGS_MODULE` environment variable controls which settings file Django uses. The defaults are already wired for each context: `manage.py` uses `development`, `wsgi.py`/`asgi.py` use `production`, and `pytest` uses `test` (via `pyproject.toml`). Docker Compose files and platform deploy configs (Heroku, Render) also set it explicitly. You only need to override it manually if you want a non-default module for a specific command, e.g. `DJANGO_SETTINGS_MODULE=config.settings.production python manage.py check --deploy`.
+`manage.py` defaults to development, WSGI/ASGI to production and pytest to the test settings.
 
 ## Platform Credentials
 
@@ -421,7 +328,6 @@ To connect social media accounts, you need API credentials from each platform's 
 
 ```bash
 python manage.py createsuperuser
-# Docker: docker compose exec app python manage.py createsuperuser
 ```
 
 **Redirect URI:** When registering your app on any platform, set the OAuth redirect URI to:
@@ -881,24 +787,21 @@ Don't want to wire up your own client? The companion [brightbean-studio-agent](h
 
 | Layer | Technology |
 |-------|-----------|
-| Backend | Django 5.x |
+| Backend | Django 6.1 |
 | Frontend | Django templates, HTMX, Alpine.js |
 | CSS | Tailwind CSS 4 via django-tailwind |
 | Database | PostgreSQL 16+ |
 | Background jobs | django-background-tasks (no Redis required) |
 | Auth | django-allauth (email + Google OAuth) |
 | Media | Pillow (images), FFmpeg (video) |
-| Deployment | Docker, Gunicorn, Caddy |
+| Deployment | Gunicorn and a TLS reverse proxy |
 
 ---
 
 ## Troubleshooting
 
-**Docker: `postgres` container is unhealthy**
-Wait 10-15 seconds after `docker compose up` for the health check to pass, then retry your command. Check logs with `docker compose logs postgres`.
-
 **`python manage.py migrate` fails with connection errors**
-Make sure PostgreSQL is running and healthy. For Docker: `docker compose ps` should show postgres as "healthy". For local: verify the `DATABASE_URL` in `.env` matches your setup.
+Confirm PostgreSQL is running and verify the exact database name, role, password, host and port in `DATABASE_URL`.
 
 **Tailwind CSS changes not appearing**
 Make sure the Tailwind watcher is running: `cd theme/static_src && npm run start`. If styles still don't update, try `npm run build` for a full rebuild.
@@ -910,13 +813,13 @@ The redirect URI registered on the platform must exactly match `{APP_URL}/social
 Threads uses its own App ID, not the Facebook one. Set `PLATFORM_THREADS_APP_ID` / `PLATFORM_THREADS_APP_SECRET` from **Use cases → Access the Threads API → Settings**, and register `{APP_URL}/social-accounts/callback/threads/` in that same panel — the Facebook Login redirect URI list does not cover Threads. See the [Meta](#meta-facebook-instagram-threads) section.
 
 **Background tasks not running (posts not publishing)**
-Make sure the worker is running: `python manage.py run_studio_worker`. In Docker: check `docker compose logs worker`.
+Make sure the worker is running: `python manage.py run_studio_worker`.
 
 **A post is stuck on "Publishing"**
 It shouldn't stay there. `confirm_pending_publishes` runs every 60s and settles anything in that status: asynchronous publishes (TikTok accepts the upload, then transcodes) are confirmed against the platform and marked published or failed with the platform's own reason, and a post whose worker died mid-publish is failed after `PUBLISHER_STALE_PUBLISHING_TIMEOUT` so it becomes editable and retryable again. It is never re-published automatically - we can't tell "the platform never saw it" from "the platform took it and we crashed before recording that", and a duplicate video on a live account can't be undone. A third case is kept distinct on purpose: when the platform accepted the upload but we can't reach it to ask what happened, the sweep keeps reconciling for `PUBLISHER_UNCONFIRMED_TIMEOUT` (6h by default) and, if it never learns the answer, fails the post with copy that tells the user to **check the account before republishing** rather than to try again - the post may already be live. If posts sit on "Publishing" for longer than that, the worker isn't running (see above) or is being killed repeatedly - check its memory.
 
 **Uploaded images 404 in production (and Instagram/Facebook/Pinterest posts fail)**
-With `STORAGE_BACKEND=local`, `/media/` must be publicly reachable. Check that `SERVE_MEDIA` is not set to `false` unless your reverse proxy serves `MEDIA_ROOT` at that same path, and that `MEDIA_ROOT` is on a persistent volume. Those platforms fetch attachment URLs server-side, so a 404 there fails the publish, not just the thumbnail.
+With `USE_S3=false`, `/media/` must be publicly reachable. Check that `SERVE_MEDIA` is not set to `false` unless your reverse proxy serves `MEDIA_ROOT` at that same path, and that `MEDIA_ROOT` is on a persistent volume. Those platforms fetch attachment URLs server-side, so a 404 there fails the publish, not just the thumbnail.
 
 ## Contributing
 

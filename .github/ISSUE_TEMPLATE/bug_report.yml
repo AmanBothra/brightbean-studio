@@ -35,9 +35,7 @@ body:
     attributes:
       label: Setup
       options:
-        - Docker
-        - Local development (with Docker PostgreSQL)
-        - Fully local (SQLite)
+        - Local development (PostgreSQL)
         - Production deployment
     validations:
       required: true

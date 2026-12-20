@@ -1,6 +1,6 @@
 """The outbound-email budget: the ceiling that makes a send storm impossible.
 
-Django's setup_test_environment() pins EMAIL_BACKEND to locmem for the whole
+Django's setup_test_environment() pins MAILERS to locmem for the whole
 run, so every test here has to ask for the wrapper back explicitly. ``budgeted``
 does that and sets the limits the test cares about.
 """
@@ -23,8 +23,10 @@ BACKEND = "apps.common.mail.BudgetedEmailBackend"
 def budgeted(**limits):
     """Turn the wrapper on, with every limit unlimited unless named."""
     defaults = {
-        "EMAIL_BACKEND": BACKEND,
-        "EMAIL_INNER_BACKEND": "django.core.mail.backends.locmem.EmailBackend",
+        "MAILERS": {
+            "default": {"BACKEND": BACKEND},
+            "delivery": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"},
+        },
         "EMAIL_SENDING_ENABLED": True,
         "EMAIL_DAILY_SEND_LIMIT": -1,
         "EMAIL_RECIPIENT_HOURLY_LIMIT": -1,
@@ -38,7 +40,7 @@ def send(to="someone@example.com", subject="Hello", headers=None):
     msg = EmailMultiAlternatives(
         subject=subject, body="body", from_email="noreply@example.com", to=[to], headers=headers
     )
-    return msg.send(fail_silently=False)
+    return msg.send()
 
 
 @pytest.mark.django_db
@@ -133,7 +135,7 @@ def test_a_dropped_message_keeps_its_class():
         headers=transactional(),
     )
     with budgeted(EMAIL_DAILY_SEND_LIMIT=0):
-        assert msg.send(fail_silently=False) == 0
+        assert msg.send() == 0
 
     assert msg.extra_headers[EMAIL_CLASS_HEADER] == "transactional"
 
@@ -202,7 +204,7 @@ def test_a_bcc_does_not_spend_the_addressees_budget():
     with budgeted(EMAIL_RECIPIENT_HOURLY_LIMIT=5):
         msg = EmailMultiAlternatives(subject="s", body="b", from_email="noreply@example.com", to=["them@example.com"])
         msg.bcc = ["audit@example.com"]
-        assert msg.send(fail_silently=False) == 1
+        assert msg.send() == 1
 
     assert EmailSendCounter.objects.filter(scope="recipient_hour").count() == 1
 

@@ -162,7 +162,7 @@ def create_post(
         def _to_uuid(value):
             try:
                 return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
-            except (ValueError, TypeError, AttributeError):
+            except ValueError, TypeError, AttributeError:
                 return None
 
         resolved = [(mid, _to_uuid(mid)) for mid in media_ids]

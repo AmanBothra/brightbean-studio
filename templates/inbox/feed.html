@@ -225,7 +225,7 @@
 
 {% block extra_js %}
 <script src="{% static 'js/inbox-thread-scroll.js' %}"></script>
-<script nonce="{{ request.csp_nonce }}">
+<script nonce="{{ csp_nonce }}">
 document.body.addEventListener('inboxSynced', () => {
     htmx.ajax('GET', window.location.pathname + window.location.search, {
         target: '#inbox-message-list',

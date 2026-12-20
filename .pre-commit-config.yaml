@@ -4,7 +4,7 @@
 # Reference: https://pre-commit.com
 
 default_language_version:
-  python: python3.12
+  python: python3.14
 
 repos:
   # Basic hygiene: trailing whitespace, EOF newlines, large files, merge conflicts, etc.
@@ -26,24 +26,25 @@ repos:
       - id: mixed-line-ending
         args: ["--fix=lf"]
 
-  # Ruff: lint + format (replaces black, isort, flake8, pyupgrade, etc.)
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.8.4
+  # Use the project environment so hooks and CI share Python and plugin versions.
+  - repo: local
     hooks:
       - id: ruff
-        args: ["--fix"]
+        name: Ruff lint
+        entry: ruff check --fix
+        language: system
+        types: [python]
       - id: ruff-format
-
-  # mypy: static type checking for Python
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.13.0
-    hooks:
+        name: Ruff format
+        entry: ruff format
+        language: system
+        types: [python]
       - id: mypy
-        files: ^(apps|config|providers)/
-        args: ["--ignore-missing-imports"]
-        additional_dependencies:
-          - django-stubs
-          - types-requests
+        name: mypy
+        entry: mypy apps/ config/ providers/ tests/ --ignore-missing-imports
+        language: system
+        pass_filenames: false
+        types: [python]
 
   # gitleaks: block commits that contain secrets
   - repo: https://github.com/gitleaks/gitleaks

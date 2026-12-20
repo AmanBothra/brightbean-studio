@@ -143,7 +143,7 @@ def sniff_mime(file_obj):
     try:
         file_obj.seek(0)
         head = file_obj.read(32)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     finally:
         with contextlib.suppress(OSError, ValueError):

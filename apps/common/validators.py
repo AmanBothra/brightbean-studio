@@ -45,7 +45,7 @@ def is_safe_url(url: str) -> bool:
                 return False
 
         return True
-    except (socket.gaierror, ValueError, OSError):
+    except socket.gaierror, ValueError, OSError:
         return False
 
 
@@ -71,7 +71,7 @@ def resolve_public_ip(url: str) -> str | None:
                 return None
         # Return the first family's IP. Caller will Host-pin against it.
         return str(addr_infos[0][4][0])
-    except (socket.gaierror, ValueError, OSError):
+    except socket.gaierror, ValueError, OSError:
         return None
 
 

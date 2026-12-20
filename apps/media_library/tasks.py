@@ -274,8 +274,7 @@ def sweep_pending_uploads():
 
 
 # How often the recurring orphaned-media sweep runs; registered on a repeating
-# schedule by apps.media_library.apps.MediaLibraryConfig. Replaces the daily
-# docker-compose ``maintenance`` loop so it runs on every deploy target.
+# schedule by apps.media_library.apps.MediaLibraryConfig.
 ORPHANED_MEDIA_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60  # daily
 
 

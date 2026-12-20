@@ -888,7 +888,7 @@ class YouTubeProvider(SocialProvider):
                     if value is not None:
                         try:
                             number = float(value)
-                        except (TypeError, ValueError):
+                        except TypeError, ValueError:
                             continue
                         if math.isfinite(number):
                             metrics[key] = number
@@ -965,7 +965,7 @@ class YouTubeProvider(SocialProvider):
                 return None
             try:
                 return float(row[i])
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 return None
 
         extra: dict = {}
@@ -1069,7 +1069,7 @@ class YouTubeProvider(SocialProvider):
                         continue
                     try:
                         extra[catalog_key] = float(row[i])
-                    except (TypeError, ValueError):
+                    except TypeError, ValueError:
                         continue
 
                 # ``shares`` has a dedicated ``PostMetrics`` field; the catalog
@@ -1079,7 +1079,7 @@ class YouTubeProvider(SocialProvider):
                 if shares_idx is not None and shares_idx < len(row) and row[shares_idx] is not None:
                     try:
                         shares_value = int(float(row[shares_idx]))
-                    except (TypeError, ValueError):
+                    except TypeError, ValueError:
                         shares_value = None
 
                 if extra or shares_value is not None:

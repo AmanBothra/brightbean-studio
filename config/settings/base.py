@@ -2,6 +2,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
+from django.utils.csp import CSP
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -42,7 +44,6 @@ THIRD_PARTY_APPS = [
     "allauth.socialaccount.providers.google",
     "django_htmx",
     "tailwind",
-    "csp",
     # OAuth 2.1 Authorization Server backing the MCP connector flow.
     "oauth2_provider",
     "apps.background_task_config.BackgroundTaskConfig",
@@ -83,6 +84,8 @@ INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "django.middleware.csp.ContentSecurityPolicyMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -95,8 +98,6 @@ MIDDLEWARE = [
     "apps.members.middleware.RBACMiddleware",
     "apps.workspaces.middleware.WorkspaceActivityMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
-    "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "csp.middleware.CSPMiddleware",
     "apps.api.usage.CountUncountedApiCallsMiddleware",
 ]
 
@@ -111,6 +112,7 @@ TEMPLATES = [
             "context_processors": [
                 "django.template.context_processors.debug",
                 "django.template.context_processors.request",
+                "django.template.context_processors.csp",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "apps.notifications.context_processors.unread_notification_count",
@@ -167,13 +169,16 @@ else:
 
 # Database
 DATABASES = {
-    "default": env.db("DATABASE_URL", default="postgres://postgres:postgres@localhost:5432/brightbean"),
+    "default": env.db("DATABASE_URL", default="postgres://127.0.0.1:5432/BrightBean"),
 }
+
+if DATABASES["default"]["ENGINE"] != "django.db.backends.postgresql":
+    raise ImproperlyConfigured("DATABASE_URL must reference a PostgreSQL database.")
 
 # Custom user model
 AUTH_USER_MODEL = "accounts.User"
 
-# Agent API trusted-proxy list — IPs whose ``X-Forwarded-For`` header we
+# Trusted-proxy list for login and API rate limits — IPs whose ``X-Forwarded-For`` header we
 # will honour for client-IP derivation in the rate-limit throttle and
 # audit log. Empty by default so the API uses ``REMOTE_ADDR`` directly,
 # which is the only safe choice when the app is reached without a
@@ -184,7 +189,10 @@ BB_TRUSTED_PROXIES = tuple(p.strip() for p in env.list("BB_TRUSTED_PROXIES", def
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 8}},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
 # Password hashing - bcrypt with cost factor 12
@@ -210,19 +218,23 @@ STORAGES = {
 }
 
 # Media files
-STORAGE_BACKEND = env("STORAGE_BACKEND")
-if STORAGE_BACKEND.lower() == "s3":
+# Preserve existing deployments until they switch to USE_S3.
+_legacy_storage = env("STORAGE_BACKEND").strip().lower()
+if _legacy_storage not in {"local", "s3"}:
+    raise ImproperlyConfigured("STORAGE_BACKEND must be local or s3.")
+USE_S3 = env.bool("USE_S3", default=_legacy_storage == "s3")
+if USE_S3:
     # Object storage hands out its own presigned URLs; this process never
     # serves MEDIA_ROOT, so the env var is deliberately ignored here.
     SERVE_MEDIA = False
     STORAGES["default"] = {
         "BACKEND": "storages.backends.s3boto3.S3Boto3Storage",
     }
-    AWS_S3_ENDPOINT_URL = env("S3_ENDPOINT_URL", default="")
+    AWS_S3_ENDPOINT_URL = env("S3_ENDPOINT_URL", default="") or None
     AWS_ACCESS_KEY_ID = env("S3_ACCESS_KEY_ID", default="")
     AWS_SECRET_ACCESS_KEY = env("S3_SECRET_ACCESS_KEY", default="")
     AWS_STORAGE_BUCKET_NAME = env("S3_BUCKET_NAME", default="")
-    AWS_S3_CUSTOM_DOMAIN = env("S3_CUSTOM_DOMAIN", default="")
+    AWS_S3_CUSTOM_DOMAIN = env("S3_CUSTOM_DOMAIN", default="") or None
     AWS_S3_REGION_NAME = env("S3_REGION_NAME", default="auto")
     AWS_S3_FILE_OVERWRITE = False
     AWS_DEFAULT_ACL = "private"
@@ -245,7 +257,7 @@ else:
     STORAGES["default"] = {
         "BACKEND": "django.core.files.storage.FileSystemStorage",
     }
-    MEDIA_ROOT = env("MEDIA_ROOT", default=str(BASE_DIR / "media"))
+    MEDIA_ROOT = BASE_DIR / "media"
     MEDIA_URL = "/media/"
     SERVE_MEDIA = env.bool("SERVE_MEDIA", default=True)
 
@@ -271,8 +283,6 @@ CUSTOM_SIGNUP_URL = env("CUSTOM_SIGNUP_URL", default="").strip()
 if CUSTOM_SIGNUP_URL and (
     not CUSTOM_SIGNUP_URL.startswith(("https://", "http://", "/")) or any(c.isspace() for c in CUSTOM_SIGNUP_URL)
 ):
-    from django.core.exceptions import ImproperlyConfigured
-
     raise ImproperlyConfigured(
         "CUSTOM_SIGNUP_URL must be an http(s):// URL or a path starting with /, "
         "without spaces (put .env comments on their own line)."
@@ -290,8 +300,6 @@ if CUSTOM_SIGNUP_URL and (
 # on "open". Self-hosters usually want "invite".
 SIGNUP_MODE = env("SIGNUP_MODE", default="open").strip().lower()
 if SIGNUP_MODE not in {"open", "invite", "closed"}:
-    from django.core.exceptions import ImproperlyConfigured
-
     raise ImproperlyConfigured(
         f"SIGNUP_MODE must be one of open, invite, closed — got {SIGNUP_MODE!r}. "
         "Refusing to guess, because falling back to a default would silently "
@@ -319,8 +327,6 @@ if (
     and _custom_signup.path.rstrip("/") == "/accounts/signup"
     and _is_own_host(_custom_signup_host)
 ):
-    from django.core.exceptions import ImproperlyConfigured
-
     raise ImproperlyConfigured(
         f"CUSTOM_SIGNUP_URL points at Studio's own signup page, which redirects to "
         f"CUSTOM_SIGNUP_URL when SIGNUP_MODE={SIGNUP_MODE}. Leave it empty or point it elsewhere."
@@ -368,21 +374,23 @@ SESSION_SAVE_EVERY_REQUEST = True  # Sliding window
 EMAIL_BACKEND_TYPE = env("EMAIL_BACKEND_TYPE")
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="noreply@localhost")
 
-# Everything outbound goes through the budget wrapper, which then hands the
-# message to EMAIL_INNER_BACKEND. There is no send_email() helper in this
-# codebase — six places build EmailMultiAlternatives inline and allauth builds
-# its own — so this is the only point where a runaway loop can be stopped.
-EMAIL_BACKEND = "apps.common.mail.BudgetedEmailBackend"
-
+# Keep the delivery transport behind the budget and suppression checks.
+MAILERS: dict[str, dict[str, object]] = {
+    "default": {"BACKEND": "apps.common.mail.BudgetedEmailBackend"},
+    "delivery": {"BACKEND": "django.core.mail.backends.console.EmailBackend"},
+}
 if EMAIL_BACKEND_TYPE == "smtp":
-    EMAIL_INNER_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
-    EMAIL_HOST = env("EMAIL_HOST", default="localhost")
-    EMAIL_PORT = env.int("EMAIL_PORT", default=587)
-    EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
-    EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
-    EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=True)
-else:
-    EMAIL_INNER_BACKEND = "django.core.mail.backends.console.EmailBackend"
+    MAILERS["delivery"] = {
+        "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+        "OPTIONS": {
+            "host": env("EMAIL_HOST", default="localhost"),
+            "port": env.int("EMAIL_PORT", default=587),
+            "username": env("EMAIL_HOST_USER", default=""),
+            "password": env("EMAIL_HOST_PASSWORD", default=""),
+            "use_tls": env.bool("EMAIL_USE_TLS", default=True),
+            "timeout": 30,
+        },
+    }
 
 # Outbound email budget (apps/common/mail.py). A negative limit means unlimited
 # and 0 means send nothing — that way round on purpose, so that an operator
@@ -405,41 +413,33 @@ INVITE_MAX_PER_ORG_PER_DAY = env.int("INVITE_MAX_PER_ORG_PER_DAY", default=25)
 # Tailwind
 TAILWIND_APP_NAME = "theme"
 
-# CSP - Alpine.js standard build requires unsafe-eval for inline expression
-# evaluation. Styles use unsafe-inline because Tailwind utility classes are inline.
-CSP_DEFAULT_SRC = ("'self'",)
-CSP_SCRIPT_SRC = ("'self'", "'unsafe-eval'", "https://cdn.jsdelivr.net")
-CSP_STYLE_SRC = ("'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net")
-CSP_IMG_SRC = ("'self'", "data:", "blob:", "https:")
-CSP_FONT_SRC = ("'self'",)
-CSP_CONNECT_SRC = ("'self'", "https://cdn.jsdelivr.net")
-CSP_MEDIA_SRC = ("'self'", "blob:", "https:")
-CSP_FORM_ACTION = (
-    "'self'",
-    "https://accounts.google.com",
-    "https://checkout.stripe.com",
-    "https://billing.stripe.com",
-    "https://www.facebook.com",
-    "https://api.instagram.com",
-    "https://www.instagram.com",
-    "https://www.threads.com",
-    "https://threads.net",
-    "https://www.linkedin.com",
-    "https://www.pinterest.com",
-    "https://www.tiktok.com",
-)
-CSP_INCLUDE_NONCE_IN = ["script-src"]
-
-# Allow media/images from the storage domain in CSP
-if STORAGE_BACKEND.lower() == "s3":
-    _storage_origin = AWS_S3_CUSTOM_DOMAIN or AWS_S3_ENDPOINT_URL
-    if _storage_origin:
-        if not _storage_origin.startswith("https://"):
-            _storage_origin = f"https://{_storage_origin}"
-        _parsed = urlparse(_storage_origin)
-        _storage_origin = f"{_parsed.scheme}://{_parsed.hostname}"
-        CSP_MEDIA_SRC = (*CSP_MEDIA_SRC, _storage_origin)  # type: ignore[assignment]
-        CSP_IMG_SRC = (*CSP_IMG_SRC, _storage_origin)  # type: ignore[assignment]
+# Alpine's expression evaluator needs unsafe-eval. Keep inline scripts nonce-only.
+SECURE_CSP: dict[str, list[str]] = {
+    "default-src": [CSP.SELF],
+    "base-uri": [CSP.SELF],
+    "frame-ancestors": [CSP.NONE],
+    "object-src": [CSP.NONE],
+    "script-src": [CSP.SELF, CSP.NONCE, CSP.UNSAFE_EVAL, "https://cdn.jsdelivr.net"],
+    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE, "https://cdn.jsdelivr.net"],
+    "img-src": [CSP.SELF, "data:", "blob:", "https:"],
+    "font-src": [CSP.SELF],
+    "connect-src": [CSP.SELF, "https://cdn.jsdelivr.net"],
+    "media-src": [CSP.SELF, "blob:", "https:"],
+    "form-action": [
+        CSP.SELF,
+        "https://accounts.google.com",
+        "https://checkout.stripe.com",
+        "https://billing.stripe.com",
+        "https://www.facebook.com",
+        "https://api.instagram.com",
+        "https://www.instagram.com",
+        "https://www.threads.com",
+        "https://threads.net",
+        "https://www.linkedin.com",
+        "https://www.pinterest.com",
+        "https://www.tiktok.com",
+    ],
+}
 
 # Media Library
 MEDIA_LIBRARY_MAX_IMAGE_SIZE = 20 * 1024 * 1024  # 20MB
@@ -736,11 +736,21 @@ OAUTH2_PROVIDER = {
     "SCOPES": {"mcp": "Call BrightBean Studio MCP tools on your behalf"},
     "DEFAULT_SCOPES": ["mcp"],
     "PKCE_REQUIRED": True,
-    # Restrict ``code_challenge_method`` to ``S256``. django-oauth-toolkit
-    # (and oauthlib under it) accept ``plain`` by default — RFC 7636 §4.2
-    # marks ``plain`` as insecure. ``S256OnlyOAuth2Validator`` rejects any
-    # authorize request whose method is missing or ``plain`` before a Grant
-    # row is written.
+    # Keep token issuance, discovery and redirects on the same issuer.
+    "OIDC_ISS_ENDPOINT": MCP_OAUTH_ISSUER_URL,
+    "REFRESH_TOKEN_REUSE_PROTECTION": True,
+    "REFRESH_TOKEN_GRACE_PERIOD_SECONDS": 0,
+    "COMPLIANT_BCP_RFC9700_IMPLICIT_GRANT": True,
+    "COMPLIANT_BCP_RFC9700_PASSWORD_GRANT": True,
+    "COMPLIANT_BCP_RFC9700_PKCE_METHOD": True,
+    "COMPLIANT_BCP_RFC9700_ACCESS_TOKEN_TRANSPORT": True,
+    "COMPLIANT_BCP_RFC9700_AUTHZ_RESPONSE_ISS": True,
+    "COMPLIANT_BCP_RFC9700_TOKEN_STORAGE": True,
+    "COMPLIANT_BCP_RFC9700_REFRESH_TOKEN": True,
+    "COMPLIANT_BCP_RFC9700_REDIRECT_URI_SCHEME": True,
+    "COMPLIANT_BCP_RFC9700_REDIRECT_URI_MATCHING": True,
+    "COMPLIANT_BCP_RFC9700_PKCE_REQUIRED": True,
+    # Reject a missing challenge method early, before OAuthlib defaults it to plain.
     "OAUTH2_VALIDATOR_CLASS": "apps.oauth_server.validator.S256OnlyOAuth2Validator",
     "ACCESS_TOKEN_EXPIRE_SECONDS": 60 * 60,
     "REFRESH_TOKEN_EXPIRE_SECONDS": 30 * 24 * 60 * 60,
@@ -781,8 +791,6 @@ if INTELLIGENCE_ENABLED:
     # constraint + bearer-key-transit confidentiality all depend on
     # these being enforced at boot rather than per-request.
     from urllib.parse import urlparse as _urlparse
-
-    from django.core.exceptions import ImproperlyConfigured
 
     if not STUDIO_BASE_URL.startswith("https://"):
         raise ImproperlyConfigured("STUDIO_BASE_URL must be https:// when Intelligence is enabled.")

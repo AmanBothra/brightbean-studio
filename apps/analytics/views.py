@@ -85,7 +85,7 @@ def _preferred_account(accounts):
 def _parse_range(value: str | None) -> int:
     try:
         n = int(value or DEFAULT_RANGE)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return DEFAULT_RANGE
     return n if n in RANGE_CHOICES else DEFAULT_RANGE
 
@@ -96,7 +96,7 @@ def _parse_days_filter(value: str | None) -> int | None:
         return None
     try:
         n = int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return n if n in RANGE_CHOICES else None
 
@@ -109,7 +109,7 @@ def _parse_page(value: str | None) -> int:
     """
     try:
         n = int(value or "1")
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 1
     return max(1, n)
 

@@ -35,6 +35,7 @@ from ninja.errors import HttpError
 
 from apps.api.usage import actor_for, day_start, hour_start, usage_in_windows
 from apps.api_keys.models import ApiKey
+from apps.common.client_ip import client_ip
 from apps.composer.models import PlatformPost
 from apps.social_accounts.models import SocialAccount
 
@@ -368,7 +369,7 @@ _AUTH_FAIL_WINDOW_SECONDS = 60
 
 
 def _auth_fail_cache_key(request: HttpRequest) -> str:
-    return f"agent_api:auth_fail:{_client_ip(request) or 'anon'}"
+    return f"agent_api:auth_fail:{client_ip(request) or 'anon'}"
 
 
 def is_failed_auth_ip_blocked(request: HttpRequest) -> bool:
@@ -395,35 +396,3 @@ def record_failed_auth(request: HttpRequest) -> None:
             # returned False because the key existed) and the incr
             # (which now finds nothing). Re-seed.
             _cache.set(key, 1, _AUTH_FAIL_WINDOW_SECONDS)
-
-
-def _client_ip(request: HttpRequest) -> str | None:
-    """Return the originating client IP, honouring proxies safely.
-
-    Codex review flagged: the previous version unconditionally trusted
-    the leftmost ``X-Forwarded-For`` value, which a remote client can
-    set to any string. That defeats the failed-auth IP throttle (rotate
-    XFF per request to escape the per-IP bucket) and lets the attacker
-    pin audit-log rows to a victim's IP.
-
-    Hardening: only honour ``X-Forwarded-For`` when the direct
-    ``REMOTE_ADDR`` is in ``settings.BB_TRUSTED_PROXIES``. On platforms
-    that terminate TLS at a proxy you actually run (Cloudflare, ALB,
-    nginx, …), set that list in env config. Otherwise fall back to the
-    socket peer — which is the only IP we can vouch for ourselves.
-    """
-    trusted = set(getattr(settings, "BB_TRUSTED_PROXIES", ()) or ())
-    remote = request.META.get("REMOTE_ADDR")
-    if trusted and remote in trusted:
-        forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
-        if forwarded:
-            # Per RFC 7239 the rightmost value is the closest proxy to
-            # us; we want the originating client, which is the leftmost
-            # value that wasn't itself a trusted proxy. Cheapest safe
-            # heuristic: take the leftmost untrusted hop.
-            hops = [h.strip() for h in forwarded.split(",") if h.strip()]
-            for hop in hops:
-                if hop not in trusted:
-                    return hop
-            # Every hop was a trusted proxy — fall back to remote.
-    return remote

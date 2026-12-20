@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="932" viewBox="0 0 1440 932" role="img" aria-labelledby="title desc">
+  <title id="title">BrightBean Studio backend flow</title>
+  <desc id="desc">Follow steps one to six from a scoped request through review, PostgreSQL scheduling, worker dispatch and provider confirmation. Separate paths synchronize the inbox, analytics and notifications.</desc>
+  <defs>
+    <style>
+      text {font-family:Arial,Helvetica,sans-serif;fill:#182b3c}
+      .k {font-size:15px;font-weight:700;letter-spacing:2px;fill:#566777}
+      .title {font-size:40px;font-weight:700;letter-spacing:-1px}
+      .h {font-size:24px;font-weight:700}
+      .b {font-size:19px;fill:#384f60}
+      .code {font-family:Menlo,Consolas,monospace;font-size:16px}
+      .card {fill:white;stroke:#d5e0e4;stroke-width:1.5}
+      .tag {font-size:15px;letter-spacing:1.4px;font-weight:700}
+      .web {fill:#2056a2}
+      .job {fill:#006856}
+      .event {fill:#8a4b14}
+      .arrow {stroke:#586f81;stroke-width:2.8;fill:none;marker-end:url(#tip)}
+    </style>
+    <marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#586f81"/></marker>
+  </defs>
+  <rect width="1440" height="932" rx="20" fill="#f4f7f9"/>
+  <text x="48" y="46" class="k">BRIGHTBEAN STUDIO  /  BACKEND</text>
+  <text x="46" y="99" class="title">From a draft to a published post</text>
+  <text x="1392" y="95" text-anchor="end" class="b">One shared post · One delivery record per account</text>
+  <g transform="translate(48 135)">
+    <rect width="408" height="172" rx="15" class="card"/>
+    <text x="24" y="34" class="tag web">01  /  DJANGO</text>
+    <text x="24" y="72" class="h">Receive a request</text>
+    <text x="24" y="105" class="b">Browser session, scoped API key</text>
+    <text x="24" y="131" class="b">or MCP client with a bearer token.</text>
+  </g>
+  <path d="M464 221 H507" class="arrow"/>
+  <g transform="translate(516 135)">
+    <rect width="408" height="172" rx="15" class="card"/>
+    <text x="24" y="34" class="tag web">02  /  ACCESS</text>
+    <text x="24" y="72" class="h">Resolve the workspace</text>
+    <text x="24" y="105" class="b">Check membership, permissions</text>
+    <text x="24" y="131" class="b">and allowed social accounts.</text>
+  </g>
+  <path d="M932 221 H975" class="arrow"/>
+  <g transform="translate(984 135)">
+    <rect width="408" height="172" rx="15" class="card"/>
+    <text x="24" y="34" class="tag web">03  /  COMPOSER</text>
+    <text x="24" y="72" class="h">Save content and targets</text>
+    <text x="24" y="105" class="b">Validate caption, assets and options.</text>
+    <text x="24" y="138" class="code">Post → PlatformPost × accounts</text>
+  </g>
+  <path d="M1188 315 V353" class="arrow"/>
+  <g transform="translate(984 362)">
+    <rect width="408" height="192" rx="15" class="card"/>
+    <text x="24" y="34" class="tag web">04  /  APPROVALS + CALENDAR</text>
+    <text x="24" y="72" class="h">Review and schedule</text>
+    <text x="24" y="105" class="b">Apply the workspace review policy.</text>
+    <text x="24" y="131" class="b">Choose a slot or publish now.</text>
+    <text x="24" y="166" class="code">scheduled + scheduled_at</text>
+  </g>
+  <path d="M976 458 H933" class="arrow"/>
+  <g transform="translate(516 362)">
+    <rect width="408" height="192" rx="15" fill="#e0f3ed" stroke="#94cdbd" stroke-width="1.5"/>
+    <text x="24" y="34" class="tag job">05  /  STUDIO WORKER</text>
+    <text x="24" y="72" class="h">Claim due targets</text>
+    <text x="24" y="105" class="b">Check timing, retries and holds.</text>
+    <text x="24" y="131" class="b">Commit before calling the provider.</text>
+    <text x="24" y="166" class="code">scheduled → publishing</text>
+  </g>
+  <path d="M508 458 H465" class="arrow"/>
+  <g transform="translate(48 362)">
+    <rect width="408" height="192" rx="15" class="card"/>
+    <text x="24" y="34" class="tag job">06  /  PROVIDERS</text>
+    <text x="24" y="72" class="h">Deliver and verify</text>
+    <text x="24" y="105" class="b">Save the remote ID or follow up</text>
+    <text x="24" y="131" class="b">on pending, failed or retryable calls.</text>
+    <text x="24" y="166" class="code">PlatformPost + PublishLog</text>
+  </g>
+  <text x="48" y="609" class="k">RELATED WORKFLOWS  /  EACH HAS ITS OWN TRIGGER</text>
+  <path d="M590 604 H1392" stroke="#c4d2dc"/>
+  <g transform="translate(48 636)">
+    <rect width="408" height="126" rx="15" class="card"/>
+    <text x="24" y="34" class="tag event">WEBHOOK OR POLL</text>
+    <text x="24" y="70" class="h">Inbox</text>
+    <text x="24" y="101" class="b">Deduplicate, assign and reply.</text>
+  </g>
+  <g transform="translate(516 636)">
+    <rect width="408" height="126" rx="15" class="card"/>
+    <text x="24" y="34" class="tag event">BACKFILL OR SCHEDULED SYNC</text>
+    <text x="24" y="70" class="h">Analytics</text>
+    <text x="24" y="101" class="b">Store metrics and check freshness.</text>
+  </g>
+  <g transform="translate(984 636)">
+    <rect width="408" height="126" rx="15" class="card"/>
+    <text x="24" y="34" class="tag event">APPLICATION EVENT</text>
+    <text x="24" y="70" class="h">Notifications</text>
+    <text x="24" y="101" class="b">Apply preferences, deliver or batch.</text>
+  </g>
+  <rect x="48" y="794" width="1344" height="104" rx="15" fill="#182b3c"/>
+  <path d="M486 816 V876 M954 816 V876" stroke="#546879"/>
+  <g style="font-size:19px">
+    <text x="72" y="835" style="fill:#90dbc5;font-weight:700">PostgreSQL</text>
+    <text x="72" y="866" style="fill:#fff">Business records and background tasks</text>
+    <text x="540" y="835" style="fill:#90dbc5;font-weight:700">Local media or S3</text>
+    <text x="540" y="866" style="fill:#fff">Shared uploads and generated files</text>
+    <text x="1008" y="835" style="fill:#90dbc5;font-weight:700">Redis or process memory</text>
+    <text x="1008" y="866" style="fill:#fff">Cache, rate limits and filmstrips</text>
+  </g>
+</svg>

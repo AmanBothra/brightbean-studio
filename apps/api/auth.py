@@ -37,6 +37,7 @@ from ninja.security import HttpBearer
 from apps.api.limits import is_failed_auth_ip_blocked, record_failed_auth
 from apps.api_keys.models import ApiKey
 from apps.api_keys.services import TOKEN_PREFIX, touch_last_used, verify_token
+from apps.common.client_ip import client_ip as _client_ip
 
 LOG = logging.getLogger(__name__)
 
@@ -176,18 +177,6 @@ class ApiKeyAuth(HttpBearer):
         touch_last_used(api_key, ip=_client_ip(request))
 
         return api_key
-
-
-def _client_ip(request: HttpRequest) -> str | None:
-    """Delegate to the canonical, proxy-trust-aware implementation in limits.
-
-    Same rationale as ``apps/api/middleware.py::_client_ip`` — exactly
-    one IP-derivation policy across the throttle, the audit log, and
-    ``ApiKey.last_used_ip``.
-    """
-    from apps.api.limits import _client_ip as _canonical
-
-    return _canonical(request)
 
 
 # ---------------------------------------------------------------------------

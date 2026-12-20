@@ -97,7 +97,7 @@ def _parse_date(date_str, default=None):
     if date_str:
         try:
             return date.fromisoformat(date_str)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             pass
     return default or date.today()
 
@@ -115,7 +115,7 @@ def _get_channel_filters(request):
             continue
         try:
             out.append(str(uuid.UUID(raw)))
-        except (TypeError, ValueError, AttributeError):
+        except TypeError, ValueError, AttributeError:
             continue
     return out
 
@@ -467,7 +467,7 @@ def _coerce_timezone(*candidates: str | None) -> str:
             continue
         try:
             zoneinfo.ZoneInfo(name)
-        except (ValueError, zoneinfo.ZoneInfoNotFoundError):
+        except ValueError, zoneinfo.ZoneInfoNotFoundError:
             continue
         return name
     return "UTC"
@@ -1473,7 +1473,7 @@ def save_posting_slot(request, workspace_id):
 
     try:
         slot_time = time.fromisoformat(time_str)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return JsonResponse({"error": "Invalid time format."}, status=400)
 
     slot, created = PostingSlot.objects.get_or_create(
@@ -1551,7 +1551,7 @@ def toggle_posting_slot_day(request, workspace_id):
     account = get_object_or_404(SocialAccount, id=account_id, workspace=workspace)
     try:
         day_int = int(day)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return JsonResponse({"error": "Invalid day_of_week."}, status=400)
     slots = PostingSlot.objects.filter(social_account=account, day_of_week=day_int)
 
@@ -1590,7 +1590,7 @@ def update_posting_slot(request, workspace_id, slot_id):
 
     try:
         new_time = time.fromisoformat(time_str)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return JsonResponse({"error": "Invalid time format."}, status=400)
 
     # Check for duplicate
@@ -1828,7 +1828,7 @@ def event_create(request, workspace_id):
     try:
         start = date.fromisoformat(start_date_str)
         end = date.fromisoformat(end_date_str)
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return JsonResponse({"error": "Invalid date format."}, status=400)
 
     if end < start:

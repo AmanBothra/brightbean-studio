@@ -5,7 +5,7 @@ Thanks for your interest in contributing! This guide will help you get started.
 ## Getting Started
 
 1. Fork the repository and clone your fork
-2. Follow the setup instructions in [README.md](README.md) (Docker or local development)
+2. Follow the [native PostgreSQL setup](README.md#local-development)
 3. Install the pre-commit hooks (see [Pre-commit hooks](#pre-commit-hooks) below)
 4. Create a branch for your work: `git checkout -b your-branch-name`
 
@@ -34,11 +34,12 @@ The hooks enforce the same rules as CI, so passing them locally means your PR wi
 See the [README](README.md) for full setup instructions. The quick version:
 
 ```bash
-cp .env.example .env
-# Edit .env if needed (defaults work for local dev with Docker PostgreSQL)
-docker compose up postgres -d
+source .venv/bin/activate
+python manage.py check
 python manage.py migrate
 python manage.py runserver
+# In a separate terminal with the same virtual environment
+python manage.py run_studio_worker
 ```
 
 ### Running tests
@@ -125,7 +126,7 @@ Use the [bug report template](https://github.com/brightbeanxyz/brightbean-studio
 
 - Steps to reproduce
 - Expected vs actual behavior
-- Your environment (Docker/local, OS, browser)
+- Your environment (Python, PostgreSQL, OS, browser)
 
 ## Requesting Features
 

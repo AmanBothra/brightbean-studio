@@ -147,3 +147,63 @@ class TestS256PkceEnforcement:
             "client-id",
             _FakeOAuthRequest(code_challenge_method="S256"),
         ) in (True, False)
+
+
+@pytest.mark.django_db
+def test_mcp_consent_token_storage_and_rotation(client, user, settings):
+    """Exercise the toolkit and Studio's checksum lookup with a real grant."""
+    import base64
+    import hashlib
+    import secrets
+    from urllib.parse import parse_qs, urlencode, urlsplit
+
+    from oauth2_provider.models import get_access_token_model, get_refresh_token_model
+
+    from apps.api.auth import _resolve_oauth_actor
+
+    client.force_login(user)
+    registration = _register(client, {"redirect_uris": [CLAUDE_REDIRECT]}).json()
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    params = {
+        "client_id": registration["client_id"],
+        "redirect_uri": CLAUDE_REDIRECT,
+        "response_type": "code",
+        "scope": "mcp",
+        "state": "test-state",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+    consent = client.get("/oauth/authorize/", params, secure=True)
+    assert consent.status_code == 200
+    assert "https://claude.ai" in consent["Content-Security-Policy"]
+    assert "https://claude.ai" not in client.get("/health/")["Content-Security-Policy"]
+    approved = client.post("/oauth/authorize/", {**params, "allow": "yes"}, secure=True)
+    assert approved.status_code == 302
+    query = parse_qs(urlsplit(approved["Location"]).query)
+    assert query["iss"] == [settings.MCP_OAUTH_ISSUER_URL]
+    assert query["state"] == [params["state"]]
+
+    def exchange(**data):
+        return client.post(
+            "/oauth/token/",
+            urlencode({"client_id": params["client_id"], **data}),
+            content_type="application/x-www-form-urlencoded",
+            secure=True,
+        )
+
+    issued = exchange(
+        grant_type="authorization_code", code=query["code"][0], redirect_uri=CLAUDE_REDIRECT, code_verifier=verifier
+    )
+    assert issued.status_code == 200
+    tokens = issued.json()
+    assert get_access_token_model().objects.get().token == ""
+    assert get_refresh_token_model().objects.get().token == ""
+    actor = _resolve_oauth_actor(tokens["access_token"])
+    assert actor is not None and actor.issued_by == user
+
+    rotated = exchange(grant_type="refresh_token", refresh_token=tokens["refresh_token"])
+    assert rotated.status_code == 200
+    assert rotated.json()["refresh_token"] != tokens["refresh_token"]
+    assert exchange(grant_type="refresh_token", refresh_token=tokens["refresh_token"]).status_code == 400
+    assert _resolve_oauth_actor(rotated.json()["access_token"]) is None

@@ -26,6 +26,8 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET
 from oauth2_provider.models import get_application_model
 
+from apps.common.client_ip import client_ip
+
 from .metadata import authorization_server_metadata, protected_resource_metadata
 
 LOG = logging.getLogger(__name__)
@@ -51,24 +53,14 @@ def _dcr_error(error: str, description: str, status: int = 400) -> JsonResponse:
     )
 
 
-def _client_ip(request) -> str:
-    """Return the client IP used for rate-limiting.
-
-    Uses ``REMOTE_ADDR`` directly. Behind a proxy this is the proxy address —
-    accurate per-client attribution would require a vetted ``X-Forwarded-For``
-    parsing chain, and we deliberately don't trust an arbitrary forwarded
-    header here. The global backstop catches mass spray.
-    """
-    return request.META.get("REMOTE_ADDR", "unknown") or "unknown"
-
-
 def _incr_counter(key: str) -> int:
     """Atomic increment with TTL bootstrap."""
     try:
         return cache.incr(key)
     except ValueError:
-        cache.set(key, 1, _DCR_RATE_WINDOW)
-        return 1
+        if cache.add(key, 1, _DCR_RATE_WINDOW):
+            return 1
+        return cache.incr(key)
 
 
 def _dcr_rate_limited(request) -> bool:
@@ -80,7 +72,7 @@ def _dcr_rate_limited(request) -> bool:
     legitimate client — the exact scenario the per-IP design exists to
     prevent.
     """
-    per_ip_count = _incr_counter(f"{_DCR_PER_IP_KEY_PREFIX}{_client_ip(request)}")
+    per_ip_count = _incr_counter(f"{_DCR_PER_IP_KEY_PREFIX}{client_ip(request) or 'unknown'}")
     if per_ip_count > _DCR_PER_IP_LIMIT:
         return True
     global_count = _incr_counter(_DCR_GLOBAL_KEY)
@@ -111,7 +103,7 @@ class RegisterView(View):
 
         try:
             body = json.loads(request.body.decode("utf-8") or "{}")
-        except (ValueError, UnicodeDecodeError):
+        except ValueError, UnicodeDecodeError:
             return _dcr_error("invalid_client_metadata", "Request body must be JSON.")
         if not isinstance(body, dict):
             return _dcr_error(

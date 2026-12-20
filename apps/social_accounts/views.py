@@ -8,7 +8,6 @@ import secrets
 from datetime import timedelta
 from urllib.parse import urlsplit
 
-from csp.decorators import csp_update
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -20,6 +19,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 from django_ratelimit.decorators import ratelimit
 
+from apps.common.csp import allow_form_actions
 from apps.common.validators import is_safe_url as _is_safe_url
 from apps.credentials.models import PlatformCredential, derive_is_configured
 from apps.members.decorators import require_permission
@@ -427,7 +427,7 @@ def oauth_callback(request, platform):
         )
         messages.success(request, f"Connected {profile.name} successfully.")
 
-    except (signing.BadSignature, PermissionDenied):
+    except signing.BadSignature, PermissionDenied:
         raise
     except QuotaExceededError as exc:
         # Before the blanket clause below, whose "Please try again" is the one
@@ -653,7 +653,7 @@ def connect_devto(request, workspace_id):
 # ------------------------------------------------------------------
 
 
-@csp_update(FORM_ACTION="'self' https:")
+@allow_form_actions("https:")
 @login_required
 @require_permission("manage_social_accounts")
 def connect_mastodon(request, workspace_id):

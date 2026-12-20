@@ -30,15 +30,15 @@
     },
     "ALLOWED_HOSTS": {
       "description": "Comma-separated list of allowed hostnames",
-      "value": "*"
+      "required": true
     },
     "APP_URL": {
-      "description": "Public URL of the application (e.g., https://your-app.herokuapp.com). Can be set after first deploy.",
-      "required": false
+      "description": "Public HTTPS URL of the application (e.g., https://your-app.herokuapp.com).",
+      "required": true
     },
-    "STORAGE_BACKEND": {
-      "description": "Storage backend: 'local' or 's3'",
-      "value": "local"
+    "USE_S3": {
+      "description": "Enable S3 for uploaded media",
+      "value": "false"
     },
     "S3_ENDPOINT_URL": {
       "description": "S3-compatible endpoint URL",

@@ -289,7 +289,7 @@ def _apply_reconcile_update(sub: IntelligenceSubscription, remote: dict):
             period_end = datetime.fromisoformat(remote["period_end"].replace("Z", "+00:00"))
             if period_end != sub.current_period_end:
                 updates["current_period_end"] = period_end
-        except (ValueError, AttributeError):
+        except ValueError, AttributeError:
             pass
     if updates:
         updates["last_synced_at"] = timezone.now()

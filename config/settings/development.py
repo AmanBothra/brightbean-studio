@@ -1,9 +1,11 @@
 import os as _os
 
+from . import base as _base
 from .base import *  # noqa: F401, F403
 
 DEBUG = True
-ALLOWED_HOSTS = ["*"]
+ALLOWED_HOSTS = ALLOWED_HOSTS or ["localhost", "127.0.0.1", "[::1]"]  # noqa: F405
+RATELIMIT_ENABLE = False
 
 # CSRF trust for HTTPS tunnels (ngrok, cloudflared, etc.) used during local
 # Intelligence integration testing. Django requires the request Origin /
@@ -34,20 +36,14 @@ STORAGES["staticfiles"] = {  # noqa: F405
     "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
 }
 
-# Console email in development. EMAIL_BACKEND stays the budget wrapper from
-# base.py so the real send path is what runs locally, but the caps are off
-# (negative = unlimited): the console backend exists to show you every message,
-# and inheriting the production 6-per-recipient-per-hour would silently swallow
-# the seventh with nothing but a log line — for the rest of the hour, since the
-# counters are in the database and survive a restart. Set them to real values
-# locally when the budget itself is what you are testing.
-EMAIL_INNER_BACKEND = "django.core.mail.backends.console.EmailBackend"
+# Use the same email budget wrapper with a console transport for local mail.
+MAILERS = {**MAILERS, "delivery": {"BACKEND": "django.core.mail.backends.console.EmailBackend"}}  # noqa: F405
 EMAIL_DAILY_SEND_LIMIT = -1
 EMAIL_RECIPIENT_HOURLY_LIMIT = -1
 EMAIL_RECIPIENT_DAILY_LIMIT = -1
 
-# Disable CSP in development
-CSP_REPORT_ONLY = True
+SECURE_CSP_REPORT_ONLY = _base.SECURE_CSP
+SECURE_CSP = {}
 
 # Django debug toolbar (optional)
 try:

@@ -4,14 +4,14 @@ Three separate regressions are pinned here.
 
 The first is issue #130: ``config/urls.py`` used to mount media only under
 ``settings.DEBUG``, so a ``config.settings.production`` deployment with
-``STORAGE_BACKEND=local`` returned 404 for every upload. That breaks more than
+``USE_S3=false`` returned 404 for every upload. That breaks more than
 the thumbnails in the UI — ``apps/publisher/engine.py`` builds each attachment's
 outbound URL as ``APP_URL + asset.file.url``, and Instagram, Threads, Facebook,
 Pinterest, Google Business and dev.to fetch that URL server-side with no
 byte-upload fallback, so publishing to them fails too.
 
 The second is the shape of the route. ``MEDIA_URL`` is only assigned on the
-local-storage branch of ``config/settings/base.py``; under ``STORAGE_BACKEND=s3``
+local-storage branch of ``config/settings/base.py``; under ``USE_S3=true``
 Django normalises the unset default to ``"/"``, and a ``"/"`` prefix compiles to
 ``^(?P<path>.*)$`` — a catch-all appended after every real route, serving
 whatever it matches out of the process CWD. That is how the dev server came to
@@ -84,16 +84,17 @@ def _base_settings_with_env(**environ):
 
 def test_s3_backend_forces_serve_media_off():
     """Object storage hands out its own presigned URLs; this process serves nothing."""
-    assert _base_settings_with_env(STORAGE_BACKEND="s3").SERVE_MEDIA is False
+    assert _base_settings_with_env(USE_S3="true").SERVE_MEDIA is False
 
 
 def test_s3_backend_ignores_an_explicit_serve_media():
     """The env var is documented as having no effect on the s3 branch."""
-    assert _base_settings_with_env(STORAGE_BACKEND="s3", SERVE_MEDIA="true").SERVE_MEDIA is False
+    assert _base_settings_with_env(USE_S3="true", SERVE_MEDIA="true").SERVE_MEDIA is False
 
 
 def test_local_backend_serves_media_by_default():
-    base = _base_settings_with_env(STORAGE_BACKEND="local")
+    base = _base_settings_with_env(USE_S3="false", MEDIA_ROOT="/ignored")
+    assert base.MEDIA_ROOT == base.BASE_DIR / "media"
 
     assert base.SERVE_MEDIA is True
     assert base.MEDIA_URL == "/media/"
@@ -101,7 +102,7 @@ def test_local_backend_serves_media_by_default():
 
 def test_local_backend_honours_serve_media_false():
     """The opt-out for deployments whose proxy or CDN serves MEDIA_ROOT instead."""
-    assert _base_settings_with_env(STORAGE_BACKEND="local", SERVE_MEDIA="false").SERVE_MEDIA is False
+    assert _base_settings_with_env(USE_S3="false", SERVE_MEDIA="false").SERVE_MEDIA is False
 
 
 # ---------------------------------------------------------------------------

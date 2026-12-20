@@ -206,7 +206,7 @@ def _quota_reset_phrase(resets_at, *, verb: str = "We'll resume after") -> str:
     try:
         resets_utc = resets_at.astimezone(UTC)
         delta = resets_utc - datetime.now(UTC)
-    except (AttributeError, TypeError, ValueError):
+    except AttributeError, TypeError, ValueError:
         return ""
 
     if delta <= timedelta(0):

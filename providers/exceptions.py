@@ -30,7 +30,7 @@ def is_long_window(resets_at: datetime | None, now: datetime | None = None) -> b
         return True
     try:
         return resets_at.astimezone(UTC) - (now or datetime.now(UTC)) > LONG_QUOTA_WINDOW
-    except (AttributeError, TypeError, ValueError):
+    except AttributeError, TypeError, ValueError:
         return True
 
 

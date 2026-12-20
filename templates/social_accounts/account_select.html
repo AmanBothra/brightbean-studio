@@ -85,7 +85,7 @@
     </form>
 </div>
 
-<script nonce="{{ request.csp_nonce }}">
+<script nonce="{{ csp_nonce }}">
     const accountForm = document.getElementById('connect-btn').closest('form');
     const accountCheckboxes = [...accountForm.querySelectorAll('input[name="selected_pages"]')];
     const updateSelectedCount = () => {

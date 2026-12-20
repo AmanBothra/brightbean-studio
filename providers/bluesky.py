@@ -41,7 +41,7 @@ def _access_jwt_expires_in(access_jwt: str) -> int | None:
         padding = "=" * (-len(payload_b64) % 4)
         payload = json.loads(base64.urlsafe_b64decode(payload_b64 + padding))
         exp = int(payload["exp"])
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+    except ValueError, KeyError, TypeError, json.JSONDecodeError:
         return None
     return max(0, exp - int(time.time()))
 

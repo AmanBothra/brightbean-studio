@@ -27,7 +27,7 @@ def parse_iso_datetime(value):
         # accepts ``Z`` suffix in 3.11+. Normalize the trailing ``Z`` for
         # broader compatibility.
         return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return None
 
 
@@ -54,7 +54,7 @@ def score_pct(value):
     score doesn't overflow the bar visually."""
     try:
         pct = int(round(float(value) * 10))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0
     return max(0, min(100, pct))
 
@@ -68,7 +68,7 @@ def humanize_count(value):
     """
     try:
         n = int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return str(value) if value is not None else ""
     if n == 0:
         return ","
@@ -92,7 +92,7 @@ def from_cents(value):
     """
     try:
         cents = int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return ""
     dollars, rem = divmod(cents, 100)
     if rem == 0:
@@ -113,10 +113,10 @@ def pretty_percent(value, decimals=1):
         return ""
     try:
         f = float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return ""
     try:
         d = int(decimals)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         d = 1
     return f"{f * 100:.{max(0, d)}f}%"

@@ -2,10 +2,9 @@
 
 Every email in the product is built inline with ``EmailMultiAlternatives`` in
 half a dozen places, plus allauth's own — there is no ``send_email()`` helper to
-hang a guard on. ``EMAIL_BACKEND`` is therefore the only true choke point, and
-this is it.
+hang a guard on. The default mailer applies the checks before delivery.
 
-``BudgetedEmailBackend`` wraps whatever backend ``EMAIL_INNER_BACKEND`` names
+``BudgetedEmailBackend`` wraps the ``delivery`` mailer
 rather than subclassing the SMTP one. Wrapping is what lets development
 (console) and the test suite (locmem) exercise exactly the same decisions, so
 the drops are testable; a subclass of the SMTP backend would be dead code
@@ -31,7 +30,7 @@ import logging
 from datetime import datetime, timedelta
 
 from django.conf import settings
-from django.core.mail import get_connection
+from django.core.mail import mailers
 from django.core.mail.backends.base import BaseEmailBackend
 from django.db import DatabaseError, transaction
 from django.utils import timezone
@@ -64,7 +63,7 @@ def send_or_raise(msg) -> None:
     allowance on an email that never left. Raising turns "0 accepted" into
     something a caller has to deal with.
     """
-    if not msg.send(fail_silently=False):
+    if not msg.send():
         raise EmailNotSentError("stopped by the outbound email budget, or no address to send to")
 
 
@@ -106,7 +105,7 @@ def _limit(name: str, default: int) -> int:
     value = getattr(settings, name, default)
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         logger.warning("Ignoring non-numeric %s=%r; falling back to %d", name, value, default)
         return default
 
@@ -175,14 +174,6 @@ def _is_suppressed(addresses: list[str]) -> bool:
 class BudgetedEmailBackend(BaseEmailBackend):
     """Applies the budget, then hands the survivors to the real backend."""
 
-    def __init__(self, fail_silently: bool = False, **kwargs):
-        super().__init__(fail_silently=fail_silently, **kwargs)
-        self._kwargs = kwargs
-
-    def _inner(self):
-        inner = getattr(settings, "EMAIL_INNER_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
-        return get_connection(backend=inner, fail_silently=self.fail_silently, **self._kwargs)
-
     def send_messages(self, email_messages):
         if not email_messages:
             return 0
@@ -199,7 +190,7 @@ class BudgetedEmailBackend(BaseEmailBackend):
             if message.extra_headers:
                 message.extra_headers.pop(EMAIL_CLASS_HEADER, None)
 
-        return self._inner().send_messages(allowed) or 0
+        return mailers["delivery"].send_messages(allowed) or 0
 
     def _allow(self, message) -> bool:
         # recipients() is to + cc + bcc. Suppression has to cover all of them —

@@ -344,7 +344,7 @@ def normalize_media_ids(raw) -> list[str]:
     for value in raw:
         try:
             normalized = str(uuid.UUID(str(value).strip()))
-        except (TypeError, ValueError, AttributeError):
+        except TypeError, ValueError, AttributeError:
             continue
         if normalized not in ids:
             ids.append(normalized)

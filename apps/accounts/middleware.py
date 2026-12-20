@@ -5,6 +5,8 @@ from django.http import HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 
+from apps.common.client_ip import client_ip
+
 # Paths that are rate-limited for unauthenticated POST requests (auth flows)
 AUTH_RATE_LIMITED_PATHS = (
     "/accounts/login/",
@@ -62,20 +64,17 @@ class AuthRateLimitMiddleware:
 
     def __call__(self, request):
         if request.method == "POST" and any(request.path.startswith(p) for p in AUTH_RATE_LIMITED_PATHS):
-            ip = self._get_client_ip(request)
-            cache_key = f"auth_ratelimit:{hashlib.md5(ip.encode()).hexdigest()}"
+            ip = client_ip(request) or "unknown"
+            cache_key = f"auth_ratelimit:{hashlib.sha256(ip.encode()).hexdigest()}"
 
-            attempts = cache.get(cache_key, 0)
-            if attempts >= AUTH_RATE_LIMIT:
-                return HttpResponse("Too many requests. Please try again later.", status=429)
-
-            cache.set(cache_key, attempts + 1, AUTH_RATE_WINDOW)
+            if not cache.add(cache_key, 1, AUTH_RATE_WINDOW):
+                try:
+                    attempts = cache.incr(cache_key)
+                except ValueError:
+                    # The original counter expired between add and increment.
+                    cache.add(cache_key, 1, AUTH_RATE_WINDOW)
+                else:
+                    if attempts > AUTH_RATE_LIMIT:
+                        return HttpResponse("Too many requests. Please try again later.", status=429)
 
         return self.get_response(request)
-
-    @staticmethod
-    def _get_client_ip(request):
-        x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-        if x_forwarded_for:
-            return x_forwarded_for.split(",")[0].strip()
-        return request.META.get("REMOTE_ADDR", "")

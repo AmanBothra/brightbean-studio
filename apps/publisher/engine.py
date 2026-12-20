@@ -1179,7 +1179,7 @@ class PublishEngine:
             try:
                 backoff_seconds = max(1, math.ceil((retry_at - now).total_seconds()))
                 next_retry_at = max(retry_at, now + timedelta(seconds=1))
-            except (AttributeError, TypeError):
+            except AttributeError, TypeError:
                 # A malformed provider value must not break the publish task;
                 # fall back to the ordinary retry ladder.
                 retry_at = None
@@ -1614,7 +1614,7 @@ def _record_first_comment_failure(
             # The task queue accepts a delay, so convert the provider's absolute
             # reset boundary without rounding down and waking just before it.
             backoff = max(1, math.ceil((retry_at - timezone.now()).total_seconds()))
-        except (AttributeError, TypeError):
+        except AttributeError, TypeError:
             retry_at = None
 
     if retry_at is None:

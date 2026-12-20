@@ -27,7 +27,7 @@ def register_recurring_task(task_func, *, repeat, verbose_name):
         if not Task.objects.filter(verbose_name=verbose_name).exists():
             task_func(repeat=repeat, verbose_name=verbose_name)
             logger.info("Registered recurring task %s (every %ds)", verbose_name, repeat)
-    except (OperationalError, ProgrammingError):
+    except OperationalError, ProgrammingError:
         # Fresh DB: the background-task tables don't exist yet. The next migrate
         # re-runs this registration, so skip quietly.
         logger.debug("Skipping %s registration (database not ready)", verbose_name)

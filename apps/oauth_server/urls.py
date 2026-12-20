@@ -5,9 +5,10 @@ django-oauth-toolkit resolves against these routes. Only the routes the MCP
 flow needs are exposed — DOT's application-management UI is left unmounted.
 """
 
-from csp.decorators import csp_update
 from django.urls import path
 from oauth2_provider import views as oauth2_views
+
+from apps.common.csp import allow_form_actions
 
 from . import views
 
@@ -17,10 +18,8 @@ app_name = "oauth2_provider"
 # client's redirect_uri (Claude: https://claude.ai|claude.com/api/mcp/auth_callback).
 # Chromium enforces form-action across the whole redirect chain, so the redirect
 # target must be allowlisted on the consent page or the flow dies silently there.
-# csp_update appends to the global CSP_FORM_ACTION, scoping the relaxation here only.
-authorize_view = csp_update(FORM_ACTION="https://claude.ai https://claude.com")(
-    oauth2_views.AuthorizationView.as_view()
-)
+# Scope these extra form destinations to the consent view.
+authorize_view = allow_form_actions("https://claude.ai", "https://claude.com")(oauth2_views.AuthorizationView.as_view())
 
 urlpatterns = [
     path("authorize/", authorize_view, name="authorize"),

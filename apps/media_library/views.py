@@ -283,7 +283,7 @@ def asset_edit(request, workspace_id, asset_id):
                         "width": crop_w,
                         "height": crop_h,
                     }
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     return JsonResponse({"error": "Invalid crop parameters"}, status=400)
             if request.POST.get("rotate"):
                 try:
@@ -291,7 +291,7 @@ def asset_edit(request, workspace_id, asset_id):
                     if rotate_val not in (0, 90, 180, 270):
                         raise ValueError("Rotate must be 0, 90, 180, or 270")
                     operations["rotate"] = rotate_val
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     return JsonResponse({"error": "Invalid rotate parameter"}, status=400)
             if request.POST.get("flip"):
                 flip_val = request.POST["flip"]
@@ -305,7 +305,7 @@ def asset_edit(request, workspace_id, asset_id):
                     if rw <= 0 or rh <= 0 or rw > 10000 or rh > 10000:
                         raise ValueError("Resize dimensions out of range")
                     operations["resize"] = {"width": rw, "height": rh}
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     return JsonResponse({"error": "Invalid resize parameters"}, status=400)
 
             if operations:
@@ -501,8 +501,7 @@ def asset_download(request, workspace_id, asset_id):
         pk=asset_id,
     )
 
-    storage_backend = getattr(settings, "STORAGE_BACKEND", "local")
-    if storage_backend == "s3":
+    if settings.USE_S3:
         # For S3, redirect to a signed URL
         return redirect(asset.file.url)
 
@@ -941,7 +940,7 @@ def shared_asset_edit(request, asset_id):
                         "width": crop_w,
                         "height": crop_h,
                     }
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     return JsonResponse({"error": "Invalid crop parameters"}, status=400)
             if request.POST.get("rotate"):
                 try:
@@ -949,7 +948,7 @@ def shared_asset_edit(request, asset_id):
                     if rotate_val not in (0, 90, 180, 270):
                         raise ValueError("Rotate must be 0, 90, 180, or 270")
                     operations["rotate"] = rotate_val
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     return JsonResponse({"error": "Invalid rotate parameter"}, status=400)
             if request.POST.get("flip"):
                 flip_val = request.POST["flip"]
@@ -963,7 +962,7 @@ def shared_asset_edit(request, asset_id):
                     if rw <= 0 or rh <= 0 or rw > 10000 or rh > 10000:
                         raise ValueError("Resize dimensions out of range")
                     operations["resize"] = {"width": rw, "height": rh}
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     return JsonResponse({"error": "Invalid resize parameters"}, status=400)
 
             if operations:
@@ -1088,8 +1087,7 @@ def shared_asset_download(request, asset_id):
         raise Http404
     asset = get_object_or_404(MediaAsset.objects.shared_only(org.id), pk=asset_id)
 
-    storage_backend = getattr(settings, "STORAGE_BACKEND", "local")
-    if storage_backend == "s3":
+    if settings.USE_S3:
         return redirect(asset.file.url)
     return FileResponse(
         asset.file.open("rb"),

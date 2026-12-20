@@ -184,7 +184,7 @@ def playground(request, org_id):
     if sub is None and can_manage_billing:
         try:
             pending = _client().pending_activation(external_org_id=str(org_id))
-        except (ServiceUnavailable, DeploymentNotAuthorized, IntelligenceClientError):
+        except ServiceUnavailable, DeploymentNotAuthorized, IntelligenceClientError:
             logger.exception("/pending-activation lookup failed; suppressing")
             pending = None
 
@@ -281,7 +281,7 @@ def subscribe(request, org_id):
     if resumable is None and in_flight is None:
         try:
             remote = _client().check_eligibility(external_org_id=str(org_id))
-        except (DeploymentNotAuthorized, IntelligenceClientError):
+        except DeploymentNotAuthorized, IntelligenceClientError:
             remote = {"eligible": True}
         if not remote.get("eligible", True):
             details = remote.get("details") or {}
@@ -500,7 +500,7 @@ def discard_checkout(request, org_id):
     if attempt is None:
         try:
             remote = _client().check_eligibility(external_org_id=str(org_id))
-        except (DeploymentNotAuthorized, IntelligenceClientError):
+        except DeploymentNotAuthorized, IntelligenceClientError:
             messages.info(request, "No checkout to discard.")
             return redirect("intelligence:subscribe", org_id=org_id)
         if remote.get("reason") == "open_checkout":
@@ -534,7 +534,7 @@ def discard_checkout(request, org_id):
         # Remote already terminal (activated/canceled). Local mirror is
         # the only thing left to reconcile.
         pass
-    except (ServiceUnavailable, DeploymentNotAuthorized, IntelligenceClientError):
+    except ServiceUnavailable, DeploymentNotAuthorized, IntelligenceClientError:
         logger.exception("cancel_studio_checkout_session failed")
         messages.error(
             request,
@@ -791,7 +791,7 @@ def _activate_two_phase(request, *, session_id, attempt, expected_org, user):
             expected_org=expected_org,
             commit_resp=commit_resp,
         )
-    except (ServiceUnavailable, IntelligenceClientError):
+    except ServiceUnavailable, IntelligenceClientError:
         logger.exception("Finalize transient failure; deferring to worker")
         _queue_pending_activation(user, session_id)
         # ``_DeferredToWorker`` is a flow-control signal, not an error
@@ -1072,7 +1072,7 @@ def billing_settings(request, org_id):
     if sub and sub.intelligence_account_id:
         try:
             account = _client().get_account(user_id=sub.intelligence_account_id)
-        except (ServiceUnavailable, IntelligenceClientError):
+        except ServiceUnavailable, IntelligenceClientError:
             logger.warning(
                 "Failed to load /accounts/%s for billing page; rendering without cancel info",
                 sub.intelligence_account_id,
@@ -1084,7 +1084,7 @@ def billing_settings(request, org_id):
             cancel_at = datetime.fromisoformat(
                 account["cancel_at"].replace("Z", "+00:00"),
             )
-        except (ValueError, AttributeError):
+        except ValueError, AttributeError:
             cancel_at = None
     canceled_at = None
     if account and account.get("canceled_at"):
@@ -1092,7 +1092,7 @@ def billing_settings(request, org_id):
             canceled_at = datetime.fromisoformat(
                 account["canceled_at"].replace("Z", "+00:00"),
             )
-        except (ValueError, AttributeError):
+        except ValueError, AttributeError:
             canceled_at = None
 
     return render(
@@ -1134,7 +1134,7 @@ def update_billing_contact(request, org_id):
                 billing_email=billing_email,
                 org_name=request.org.name,
             )
-        except (ServiceUnavailable, IntelligenceClientError):
+        except ServiceUnavailable, IntelligenceClientError:
             logger.exception("update_billing_contact sync failed")
             messages.error(
                 request,
@@ -1274,7 +1274,7 @@ def _validate_thumbnail_upload(uploaded):
     try:
         Image.open(io.BytesIO(raw)).verify()
         pil_format = Image.open(io.BytesIO(raw)).format
-    except (UnidentifiedImageError, OSError, ValueError):
+    except UnidentifiedImageError, OSError, ValueError:
         return None, "Thumbnail is not a recognized image file."
 
     if pil_format not in SCORE_PACKAGING_ALLOWED_PIL_FORMATS:
@@ -1383,7 +1383,7 @@ def research_content_gaps(request, org_id):
     try:
         limit = int(request.POST.get("limit") or 20)
         min_score = int(request.POST.get("min_score") or 0)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return HttpResponseBadRequest("limit and min_score must be integers")
     body = {
         "niche": niche,

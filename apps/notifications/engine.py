@@ -252,7 +252,7 @@ def _resolve_timezone(tz_name: str):
 
     try:
         return zoneinfo.ZoneInfo(tz_name)
-    except (KeyError, ValueError, zoneinfo.ZoneInfoNotFoundError):
+    except KeyError, ValueError, zoneinfo.ZoneInfoNotFoundError:
         return zoneinfo.ZoneInfo("UTC")
 
 
@@ -262,7 +262,7 @@ def _is_digest_mode(user) -> bool:
 
     try:
         return bool(user.quiet_hours.digest_mode)
-    except (AttributeError, ObjectDoesNotExist):
+    except AttributeError, ObjectDoesNotExist:
         return False
 
 
@@ -272,7 +272,7 @@ def _is_in_quiet_hours(user) -> bool:
 
     try:
         qh = user.quiet_hours
-    except (AttributeError, ObjectDoesNotExist):
+    except AttributeError, ObjectDoesNotExist:
         return False
 
     if not qh.is_enabled or not qh.start_time or not qh.end_time:
@@ -290,13 +290,13 @@ def _is_in_quiet_hours(user) -> bool:
         try:
             parts = start.split(":")
             start = dt_time(int(parts[0]), int(parts[1]))
-        except (ValueError, IndexError):
+        except ValueError, IndexError:
             return False
     if isinstance(end, str):
         try:
             parts = end.split(":")
             end = dt_time(int(parts[0]), int(parts[1]))
-        except (ValueError, IndexError):
+        except ValueError, IndexError:
             return False
 
     if start <= end:

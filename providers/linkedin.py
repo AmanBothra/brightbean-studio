@@ -840,7 +840,7 @@ class LinkedInProvider(SocialProvider):
             return
         try:
             size = int(size)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return
         if size > MAX_REMOTE_MEDIA_BYTES:
             raise PublishError(

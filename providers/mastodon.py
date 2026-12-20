@@ -558,7 +558,7 @@ class MastodonProvider(SocialProvider):
             created = notif.get("created_at", "")
             try:
                 ts = datetime.fromisoformat(created.replace("Z", "+00:00"))
-            except (ValueError, AttributeError):
+            except ValueError, AttributeError:
                 ts = datetime.now()
 
             messages.append(

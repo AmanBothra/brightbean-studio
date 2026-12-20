@@ -239,7 +239,7 @@ def workspace_options_partial(request):
         return HttpResponse("")
     try:
         workspace = Workspace.objects.get(id=workspace_id, organization=request.org)
-    except (Workspace.DoesNotExist, ValueError, DjangoValidationError):
+    except Workspace.DoesNotExist, ValueError, DjangoValidationError:
         # Django's UUIDField raises ``django.core.exceptions.ValidationError``
         # (not ``ValueError``) when the input doesn't parse as a UUID,
         # so a tampered HTMX trigger like ``workspace_id=not-a-uuid``
@@ -357,7 +357,7 @@ def _resolve_account_allowlist(account_ids, workspace) -> tuple[list, str | None
     """
     try:
         accounts = list(SocialAccount.objects.filter(id__in=account_ids, workspace=workspace))
-    except (ValueError, DjangoValidationError):
+    except ValueError, DjangoValidationError:
         return [], "Some selected accounts do not belong to that workspace."
     if len(accounts) != len(set(account_ids)):
         return accounts, "Some selected accounts do not belong to that workspace."
@@ -391,7 +391,7 @@ def issue_key(request):
     if workspace_id and not errors:
         try:
             workspace = Workspace.objects.get(id=workspace_id, organization=request.org)
-        except (Workspace.DoesNotExist, ValueError, DjangoValidationError):
+        except Workspace.DoesNotExist, ValueError, DjangoValidationError:
             # ``ValidationError`` covers the malformed-UUID path; see the
             # corresponding catch in ``workspace_options_partial`` for
             # the full rationale.

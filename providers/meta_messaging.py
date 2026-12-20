@@ -36,7 +36,7 @@ def message_timestamp(value) -> datetime | None:
         else:
             stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00").replace("+0000", "+00:00"))
         return stamp if stamp.tzinfo is not None and stamp.year >= 2000 else None
-    except (TypeError, ValueError, OverflowError, OSError):
+    except TypeError, ValueError, OverflowError, OSError:
         return None
 
 
