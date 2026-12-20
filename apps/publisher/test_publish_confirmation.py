@@ -9,9 +9,13 @@ Two failures motivate this module, both seen in production:
   to process still read "Published".
 """
 
+import os
+import runpy
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from django.conf import settings
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -30,6 +34,12 @@ from providers.types import PublishState, PublishStatus
 
 def _status(state, **kwargs):
     return PublishStatus(state=state, **kwargs)
+
+
+def test_environment_overrides_unconfirmed_timeout():
+    with patch.dict(os.environ, {"PUBLISHER_UNCONFIRMED_TIMEOUT": "4200"}):
+        base = runpy.run_path(str(Path(settings.BASE_DIR) / "config/settings/base.py"))
+    assert base["PUBLISHER_UNCONFIRMED_TIMEOUT"] == 4200
 
 
 class PendingPublishTestCase(TestCase):
@@ -191,6 +201,16 @@ class AsyncPublishConfirmationTest(PendingPublishTestCase):
 
         assert self.pp.status == PlatformPost.Status.FAILED
         assert self.pp.publish_error == PUBLISH_CONFIRM_TIMEOUT_MESSAGE
+
+    @override_settings(PUBLISHER_UNCONFIRMED_TIMEOUT=3600)
+    def test_configured_unconfirmed_timeout_preserves_handle(self):
+        provider = MagicMock(publish_is_async=True)
+        provider.check_publish_status.side_effect = RuntimeError("unreachable")
+        self._age(hours=2)
+        assert self._sweep(provider) == 1
+        assert self.pp.status == PlatformPost.Status.FAILED
+        assert self.pp.platform_post_id == "v_pub_file~abc"
+        provider.publish_post.assert_not_called()
 
     def test_an_unreachable_platform_does_not_fail_the_post(self):
         """Our inability to ask is not the post's failure."""

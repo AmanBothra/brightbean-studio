@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "templates/organizations/settings.html"
+        ],
+        "createdAt": "2026-12-20T12:04:01.273Z",
+        "reason": "Agent: browser verified dropdown text is inset by 12px horizontally and 8px vertically; the outer border encloses padded search and option rows. Fixed elements are modal backdrops enclosing padded dialogs."
+      }
+    ]
+  }
+}

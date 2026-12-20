@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Social Suite - White-Label Style Guide</title>
+<link rel="icon" href="../static/favicon/favicon.svg">
+<title>Mento Social - White-Label Style Guide</title>
 <style>
   /* ═══════════════════════════════════════════════════════════════
      WHITE-LABEL TOKEN ARCHITECTURE
@@ -20,18 +21,18 @@
 
     /* ┌─────────────────────────────────────────────────────────┐
        │  BRAND TOKENS - SWAP THESE TO WHITE-LABEL              │
-       │  Current: BrightBean Orange                            │
+       │  Current: Mento Lime                                   │
        └─────────────────────────────────────────────────────────┘ */
-    --brand-50:  #FFF7ED;    /* tw: orange-50  */
-    --brand-100: #FFEDD5;    /* tw: orange-100 */
-    --brand-200: #FED7AA;    /* tw: orange-200 */
-    --brand-300: #FDBA74;    /* tw: orange-300 */
-    --brand-400: #FB923C;    /* tw: orange-400 */
-    --brand-500: #F97316;    /* tw: orange-500 - PRIMARY */
-    --brand-600: #EA580C;    /* tw: orange-600 */
-    --brand-700: #C2410C;    /* tw: orange-700 */
-    --brand-800: #9A3412;    /* tw: orange-800 */
-    --brand-900: #7C2D12;    /* tw: orange-900 */
+    --brand-50:  #F6FAE7;    /* tw: brand-50  */
+    --brand-100: #EBF3C9;    /* tw: brand-100 */
+    --brand-200: #DCECA1;    /* tw: brand-200 */
+    --brand-300: #CDE477;    /* tw: brand-300 */
+    --brand-400: #BFD953;    /* tw: brand-400 */
+    --brand-500: #B0D235;    /* tw: brand-500 - PRIMARY */
+    --brand-600: #A3C42D;    /* tw: brand-600 */
+    --brand-700: #4C610E;    /* tw: brand-700 */
+    --brand-800: #374908;    /* tw: brand-800 */
+    --brand-900: #283407;    /* tw: brand-900 */
 
     --brand-font-display: Georgia, 'Times New Roman', serif;
     --brand-font-body:    system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -46,20 +47,22 @@
     --primary-hover: var(--brand-600);
     --primary-soft:  var(--brand-50);
     --primary-muted: var(--brand-100);
-    --primary-ring:  var(--brand-200);
+    --primary-ring:  var(--brand-700);
+    --primary-text:  var(--brand-700);
+    --on-primary:    var(--neutral-900);
 
-    /* Neutrals - warm-tinted via a slight amber undertone */
-    --neutral-950: #171412;
-    --neutral-900: #1C1917;  /* tw: stone-900 */
-    --neutral-800: #292524;  /* tw: stone-800 */
-    --neutral-700: #44403C;  /* tw: stone-700 */
-    --neutral-600: #57534E;  /* tw: stone-600 */
-    --neutral-500: #78716C;  /* tw: stone-500 */
-    --neutral-400: #A8A29E;  /* tw: stone-400 */
-    --neutral-300: #D6D3D1;  /* tw: stone-300 */
-    --neutral-200: #E7E5E4;  /* tw: stone-200 */
-    --neutral-100: #F5F5F4;  /* tw: stone-100 */
-    --neutral-50:  #FAFAF9;  /* tw: stone-50  */
+    /* Neutrals - Ink to Mist */
+    --neutral-950: #090B08;
+    --neutral-900: #111310;  /* tw: stone-900 */
+    --neutral-800: #242822;  /* tw: stone-800 */
+    --neutral-700: #394034;  /* tw: stone-700 */
+    --neutral-600: #4B5345;  /* tw: stone-600 */
+    --neutral-500: #5D6558;  /* tw: stone-500 */
+    --neutral-400: #78816F;  /* tw: stone-400 */
+    --neutral-300: #BDC7B4;  /* tw: stone-300 */
+    --neutral-200: #DDE4D5;  /* tw: stone-200 */
+    --neutral-100: #EDF1E8;  /* tw: stone-100 */
+    --neutral-50:  #F5F7F2;  /* tw: stone-50  */
 
     /* Surfaces */
     --surface-0: #FFFFFF;
@@ -71,15 +74,15 @@
 
     /* Text */
     --text-primary:   var(--neutral-900);
-    --text-secondary: var(--neutral-600);
+    --text-secondary: var(--neutral-500);
     --text-tertiary:  var(--neutral-500);
     --text-ghost:     var(--neutral-400);
     --text-inverse:   #FFFFFF;
 
     /* Status */
-    --success-500: #22C55E;  --success-50: #F0FDF4;  --success-700: #15803D;
-    --warning-500: #EAB308;  --warning-50: #FEFCE8;  --warning-700: #A16207;
-    --error-500:   #EF4444;  --error-50:   #FEF2F2;  --error-700:   #B91C1C;
+    --success-500: #18794E;  --success-50: #F0FDF4;  --success-700: #18794E;
+    --warning-500: #A15C00;  --warning-50: #FEFCE8;  --warning-700: #A15C00;
+    --error-500:   #B42318;  --error-50:   #FEF2F2;  --error-700:   #B42318;
     --info-500:    #3B82F6;  --info-50:    #EFF6FF;   --info-700:   #1D4ED8;
 
     /* Accent palette (non-brand, for data viz / tags) */
@@ -90,13 +93,13 @@
     --accent-indigo:  #6366F1;  --accent-indigo-soft: #EEF2FF;
     --accent-emerald: #10B981;  --accent-emerald-soft:#ECFDF5;
 
-    /* Shadows - warm-black tinted */
-    --shadow-xs:  0 1px 2px rgba(23,20,18,0.05);
-    --shadow-sm:  0 1px 3px rgba(23,20,18,0.08), 0 1px 2px rgba(23,20,18,0.04);
-    --shadow-md:  0 4px 6px rgba(23,20,18,0.06), 0 2px 4px rgba(23,20,18,0.04);
-    --shadow-lg:  0 10px 15px rgba(23,20,18,0.08), 0 4px 6px rgba(23,20,18,0.04);
-    --shadow-xl:  0 20px 25px rgba(23,20,18,0.08), 0 8px 10px rgba(23,20,18,0.04);
-    --shadow-primary: 0 4px 14px rgba(249,115,22,0.28);
+    /* Shadows - Ink */
+    --shadow-xs:  0 1px 2px rgba(17,19,16,0.05);
+    --shadow-sm:  0 1px 3px rgba(17,19,16,0.08), 0 1px 2px rgba(17,19,16,0.04);
+    --shadow-md:  0 4px 6px rgba(17,19,16,0.06), 0 2px 4px rgba(17,19,16,0.04);
+    --shadow-lg:  0 10px 15px rgba(17,19,16,0.08), 0 4px 6px rgba(17,19,16,0.04);
+    --shadow-xl:  0 20px 25px rgba(17,19,16,0.08), 0 8px 10px rgba(17,19,16,0.04);
+    --shadow-primary: 0 4px 14px rgba(111,137,20,0.28);
 
     /* Radii - Tailwind scale */
     --radius-sm:   0.25rem;   /* tw: rounded     */
@@ -147,7 +150,7 @@
     position: absolute;
     top: -240px; right: -160px;
     width: 560px; height: 560px;
-    background: radial-gradient(circle, rgba(249,115,22,0.07) 0%, transparent 70%);
+    background: radial-gradient(circle, rgba(111,137,20,0.07) 0%, transparent 70%);
     pointer-events: none;
   }
   .hero::after {
@@ -186,7 +189,7 @@
     letter-spacing: -0.025em;
     max-width: 680px;
   }
-  .hero h1 em { font-style: italic; color: var(--primary); }
+  .hero h1 em { font-style: italic; color: var(--primary-text); }
   .hero > .hero-inner > p {
     margin-top: 16px;
     font-size: 1.0625rem;
@@ -217,7 +220,7 @@
   .wl-callout code {
     font-family: var(--font-mono);
     font-size: 0.75rem;
-    background: rgba(249,115,22,0.1);
+    background: rgba(111,137,20,0.1);
     padding: 1px 5px;
     border-radius: var(--radius-sm);
   }
@@ -232,7 +235,7 @@
   .section-label {
     font-size: 0.6875rem; font-weight: 700;
     text-transform: uppercase; letter-spacing: 0.1em;
-    color: var(--primary); margin-bottom: 6px;
+    color: var(--primary-text); margin-bottom: 6px;
   }
   .section-title {
     font-family: var(--font-display);
@@ -349,7 +352,7 @@
     border-bottom: 1px solid var(--surface-2);
   }
   .ts-row:last-child { border-bottom:none; }
-  .ts-name { font-family: var(--font-mono); font-size: 11px; color: var(--primary); font-weight: 500; }
+  .ts-name { font-family: var(--font-mono); font-size: 11px; color: var(--primary-text); font-weight: 500; }
   .ts-size { font-family: var(--font-mono); font-size: 11px; color: var(--text-tertiary); }
   .ts-tw   { font-family: var(--font-mono); font-size: 11px; color: var(--text-ghost); }
   .ts-sample { font-family: var(--font-body); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -409,12 +412,12 @@
     letter-spacing: 0.005em; position:relative;
   }
   .btn-primary {
-    background: var(--primary); color: var(--text-inverse);
+    background: var(--primary); color: var(--on-primary);
     padding: 10px 22px; border-radius: var(--radius-full);
     font-size: 0.8125rem;
     box-shadow: var(--shadow-primary);
   }
-  .btn-primary:hover { background: var(--primary-hover); transform: translateY(-1px); box-shadow: 0 6px 20px rgba(249,115,22,0.35); }
+  .btn-primary:hover { background: var(--primary-hover); transform: translateY(-1px); box-shadow: 0 6px 20px rgba(111,137,20,0.35); }
   .btn-primary:active { transform: translateY(0); }
 
   .btn-secondary {
@@ -426,7 +429,7 @@
   .btn-secondary:hover { background:var(--surface-1); border-color:var(--border-hover); transform:translateY(-1px); box-shadow:var(--shadow-sm); }
 
   .btn-ghost {
-    background:transparent; color: var(--primary);
+    background:transparent; color: var(--primary-text);
     padding: 10px 22px; border-radius: var(--radius-full);
     font-size: 0.8125rem;
   }
@@ -544,7 +547,7 @@
     display:flex; align-items:center; gap:5px; color:var(--text-tertiary);
     font-size:0.8125rem; cursor:pointer; transition:color var(--dur-fast) ease;
   }
-  .post-action:hover { color:var(--primary); }
+  .post-action:hover { color:var(--primary-text); }
   .post-platforms { display:flex; gap:5px; margin-left:auto; }
   .platform-dot {
     width:20px; height:20px; border-radius:50%;
@@ -571,23 +574,17 @@
   /*  SIDEBAR NAV                                               */
   /* ═══════════════════════════════════════════════════════════ */
   .nav-sample {
-    background:var(--surface-0); border-radius:var(--radius-xl);
+    background:var(--neutral-900); border-radius:var(--radius-xl);
     border:1px solid var(--border); padding:16px 12px; width:240px;
   }
-  .nav-logo { display:flex; align-items:center; gap:10px; padding:0 10px 16px; border-bottom:1px solid var(--surface-2); margin-bottom:10px; }
-  .nav-logo-mark {
-    width:30px; height:30px; background:var(--primary); border-radius:var(--radius-md);
-    display:flex; align-items:center; justify-content:center;
-    color:white; font-weight:700; font-size:13px;
-  }
-  .nav-logo-text { font-weight:700; font-size:0.9375rem; letter-spacing:-0.01em; }
+  .nav-logo { display:flex; align-items:center; gap:10px; padding:0 10px 16px; border-bottom:1px solid var(--neutral-800); margin-bottom:10px; }
   .nav-item {
     display:flex; align-items:center; gap:9px; padding:8px 10px;
     border-radius:var(--radius-md); font-size:0.8125rem; font-weight:500;
-    color:var(--text-secondary); cursor:pointer; transition:all var(--dur-fast) ease;
+    color:var(--neutral-100); cursor:pointer; transition:all var(--dur-fast) ease;
   }
-  .nav-item:hover { background:var(--surface-1); color:var(--text-primary); }
-  .nav-item.active { background:var(--primary-soft); color:var(--brand-700); font-weight:600; }
+  .nav-item:hover { background:var(--neutral-800); color:white; }
+  .nav-item.active { background:var(--primary); color:var(--on-primary); font-weight:600; }
   .nav-item .nav-icon { width:18px; text-align:center; font-size:14px; }
   .nav-item .nav-badge {
     margin-left:auto; background:var(--error-500); color:white;
@@ -624,7 +621,7 @@
     font-family:var(--font-mono); font-size:0.8125rem; color:var(--text-secondary);
     padding: 4px 0;
   }
-  .timing-card .tc-row span { color:var(--primary); }
+  .timing-card .tc-row span { color:var(--primary-text); }
 
   /* ═══════════════════════════════════════════════════════════ */
   /*  TAILWIND MAPPING TABLE                                    */
@@ -667,7 +664,7 @@
     border-top:1px solid var(--border);
     color:var(--text-tertiary); font-size:0.8125rem;
   }
-  .footer strong { color:var(--primary); }
+  .footer strong { color:var(--primary-text); }
 
   /* ═══════════════════════════════════════════════════════════ */
   /*  COMPONENT LAYOUT                                          */
@@ -685,7 +682,7 @@
     margin-bottom: 8px;
   }
   .code-block .comment { color: var(--neutral-500); }
-  .code-block .key     { color: #FDA172; }
+  .code-block .key     { color: #B0D235; }
   .code-block .val     { color: #7DD3A8; }
   .code-block .fn      { color: #93C5FD; }
 </style>
@@ -702,7 +699,7 @@
       <div><dt>Display Font</dt><dd>Georgia (system)</dd></div>
       <div><dt>Body Font</dt><dd>system-ui stack</dd></div>
       <div><dt>Mono Font</dt><dd>ui-monospace stack</dd></div>
-      <div><dt>Primary</dt><dd style="color:var(--primary)">BrightBean Orange</dd></div>
+      <div><dt>Primary</dt><dd style="color:var(--primary-text)">Mento Lime</dd></div>
       <div><dt>CSS Framework</dt><dd>Tailwind CSS</dd></div>
     </dl>
     <div class="wl-callout">
@@ -754,44 +751,44 @@
 <section>
   <div class="section-label">01 - Color</div>
   <div class="section-title">Palette</div>
-  <div class="section-desc">Warm stone neutrals paired with BrightBean orange. Accent colors are fixed across white-label instances - they serve status and data viz, not brand identity.</div>
+  <div class="section-desc">Mento Lime highlights actions against Ink, White and Mist. Accent colors are fixed across white-label instances - they serve status and data viz, not brand identity.</div>
 
   <div style="margin-bottom:28px">
     <div class="sub-label">Brand Scale (white-label swappable)</div>
     <div class="color-grid">
-      <div class="color-card"><div class="color-swatch" style="background:var(--brand-50)" data-hex="#FFF7ED"></div><div class="color-info"><div class="color-name">50</div><div class="color-tw">orange-50</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--brand-100)" data-hex="#FFEDD5"></div><div class="color-info"><div class="color-name">100</div><div class="color-tw">orange-100</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--brand-200)" data-hex="#FED7AA"></div><div class="color-info"><div class="color-name">200</div><div class="color-tw">orange-200</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--brand-300)" data-hex="#FDBA74"></div><div class="color-info"><div class="color-name">300</div><div class="color-tw">orange-300</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--brand-400)" data-hex="#FB923C"></div><div class="color-info"><div class="color-name">400</div><div class="color-tw">orange-400</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--brand-500)" data-hex="#F97316"></div><div class="color-info"><div class="color-name">500 ★</div><div class="color-tw">orange-500</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--brand-600)" data-hex="#EA580C"></div><div class="color-info"><div class="color-name">600</div><div class="color-tw">orange-600</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--brand-700)" data-hex="#C2410C"></div><div class="color-info"><div class="color-name">700</div><div class="color-tw">orange-700</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--brand-800)" data-hex="#9A3412"></div><div class="color-info"><div class="color-name">800</div><div class="color-tw">orange-800</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--brand-900)" data-hex="#7C2D12"></div><div class="color-info"><div class="color-name">900</div><div class="color-tw">orange-900</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--brand-50)" data-hex="#F6FAE7"></div><div class="color-info"><div class="color-name">50</div><div class="color-tw">brand-50</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--brand-100)" data-hex="#EBF3C9"></div><div class="color-info"><div class="color-name">100</div><div class="color-tw">brand-100</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--brand-200)" data-hex="#DCECA1"></div><div class="color-info"><div class="color-name">200</div><div class="color-tw">brand-200</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--brand-300)" data-hex="#CDE477"></div><div class="color-info"><div class="color-name">300</div><div class="color-tw">brand-300</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--brand-400)" data-hex="#BFD953"></div><div class="color-info"><div class="color-name">400</div><div class="color-tw">brand-400</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--brand-500)" data-hex="#B0D235"></div><div class="color-info"><div class="color-name">500 ★</div><div class="color-tw">brand-500</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--brand-600)" data-hex="#A3C42D"></div><div class="color-info"><div class="color-name">600</div><div class="color-tw">brand-600</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--brand-700)" data-hex="#4C610E"></div><div class="color-info"><div class="color-name">700</div><div class="color-tw">brand-700</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--brand-800)" data-hex="#374908"></div><div class="color-info"><div class="color-name">800</div><div class="color-tw">brand-800</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--brand-900)" data-hex="#283407"></div><div class="color-info"><div class="color-name">900</div><div class="color-tw">brand-900</div></div></div>
     </div>
   </div>
 
   <div style="margin-bottom:28px">
-    <div class="sub-label">Neutrals (stone - warm-tinted grays)</div>
+    <div class="sub-label">Neutrals (Ink to Mist)</div>
     <div class="color-grid">
-      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-950)" data-hex="#171412"></div><div class="color-info"><div class="color-name">950</div><div class="color-tw">stone-950</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-900)" data-hex="#1C1917"></div><div class="color-info"><div class="color-name">900</div><div class="color-tw">stone-900</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-700)" data-hex="#44403C"></div><div class="color-info"><div class="color-name">700</div><div class="color-tw">stone-700</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-500)" data-hex="#78716C"></div><div class="color-info"><div class="color-name">500</div><div class="color-tw">stone-500</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-300)" data-hex="#D6D3D1"></div><div class="color-info"><div class="color-name">300</div><div class="color-tw">stone-300</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-200);border:1px solid var(--neutral-300)" data-hex="#E7E5E4"></div><div class="color-info"><div class="color-name">200</div><div class="color-tw">stone-200</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-100);border:1px solid var(--neutral-200)" data-hex="#F5F5F4"></div><div class="color-info"><div class="color-name">100</div><div class="color-tw">stone-100</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-50);border:1px solid var(--neutral-200)" data-hex="#FAFAF9"></div><div class="color-info"><div class="color-name">50</div><div class="color-tw">stone-50</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-950)" data-hex="#090B08"></div><div class="color-info"><div class="color-name">950</div><div class="color-tw">stone-950</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-900)" data-hex="#111310"></div><div class="color-info"><div class="color-name">900</div><div class="color-tw">stone-900</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-700)" data-hex="#394034"></div><div class="color-info"><div class="color-name">700</div><div class="color-tw">stone-700</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-500)" data-hex="#5D6558"></div><div class="color-info"><div class="color-name">500</div><div class="color-tw">stone-500</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-300)" data-hex="#BDC7B4"></div><div class="color-info"><div class="color-name">300</div><div class="color-tw">stone-300</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-200);border:1px solid var(--neutral-300)" data-hex="#DDE4D5"></div><div class="color-info"><div class="color-name">200</div><div class="color-tw">stone-200</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-100);border:1px solid var(--neutral-200)" data-hex="#EDF1E8"></div><div class="color-info"><div class="color-name">100</div><div class="color-tw">stone-100</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--neutral-50);border:1px solid var(--neutral-200)" data-hex="#F5F7F2"></div><div class="color-info"><div class="color-name">50</div><div class="color-tw">stone-50</div></div></div>
     </div>
   </div>
 
   <div>
     <div class="sub-label">Status & Accents (fixed across white-label)</div>
     <div class="color-grid">
-      <div class="color-card"><div class="color-swatch" style="background:var(--success-500)" data-hex="#22C55E"></div><div class="color-info"><div class="color-name">Success</div><div class="color-tw">green-500</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--warning-500)" data-hex="#EAB308"></div><div class="color-info"><div class="color-name">Warning</div><div class="color-tw">yellow-500</div></div></div>
-      <div class="color-card"><div class="color-swatch" style="background:var(--error-500)" data-hex="#EF4444"></div><div class="color-info"><div class="color-name">Error</div><div class="color-tw">red-500</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--success-500)" data-hex="#18794E"></div><div class="color-info"><div class="color-name">Success</div><div class="color-tw">green-500</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--warning-500)" data-hex="#A15C00"></div><div class="color-info"><div class="color-name">Warning</div><div class="color-tw">yellow-500</div></div></div>
+      <div class="color-card"><div class="color-swatch" style="background:var(--error-500)" data-hex="#B42318"></div><div class="color-info"><div class="color-name">Error</div><div class="color-tw">red-500</div></div></div>
       <div class="color-card"><div class="color-swatch" style="background:var(--info-500)" data-hex="#3B82F6"></div><div class="color-info"><div class="color-name">Info</div><div class="color-tw">blue-500</div></div></div>
       <div class="color-card"><div class="color-swatch" style="background:var(--accent-teal)" data-hex="#14B8A6"></div><div class="color-info"><div class="color-name">Teal</div><div class="color-tw">teal-500</div></div></div>
       <div class="color-card"><div class="color-swatch" style="background:var(--accent-indigo)" data-hex="#6366F1"></div><div class="color-info"><div class="color-name">Indigo</div><div class="color-tw">indigo-500</div></div></div>
@@ -813,7 +810,7 @@
         <div class="font-stack">Georgia, 'Times New Roman', serif</div>
         <div class="font-usage">Page titles, hero headings, metric callouts. Swappable via --brand-font-display.</div>
       </div>
-      <div class="type-preview-display">Schedule your story, <em style="font-style:italic;color:var(--primary)">beautifully.</em></div>
+      <div class="type-preview-display">Schedule your story, <em style="font-style:italic;color:var(--primary-text)">beautifully.</em></div>
     </div>
     <div class="type-row">
       <div class="type-meta">
@@ -852,7 +849,7 @@ scheduled: 2026-03-25T14:00Z</div>
 <section>
   <div class="section-label">03 - Foundations</div>
   <div class="section-title">Spacing, Radius & Elevation</div>
-  <div class="section-desc">4px base grid. Tailwind's native spacing scale. Pill radii for actions, softer rounding for containers. Shadows use warm-tinted blacks.</div>
+  <div class="section-desc">4px base grid. Tailwind's native spacing scale. Pill radii for actions, softer rounding for containers. Shadows use Ink.</div>
 
   <div class="foundations-grid">
     <div>
@@ -906,7 +903,7 @@ scheduled: 2026-03-25T14:00Z</div>
         <button class="btn-ghost">Learn More</button>
         <button class="btn-danger">Delete</button>
       </div>
-      <div class="tw-hint">bg-orange-500 text-white rounded-full px-6 py-2.5 font-semibold shadow-[0_4px_14px_rgba(249,115,22,0.28)]</div>
+      <div class="tw-hint">bg-brand-500 text-on-primary rounded-full px-6 py-2.5 font-semibold shadow-[0_4px_14px_rgba(111,137,20,0.28)]</div>
     </div>
     <div>
       <div class="btn-row-label">Sizes</div>
@@ -951,7 +948,7 @@ scheduled: 2026-03-25T14:00Z</div>
         <input class="form-input error" type="text" value="spring campaign 2026!!!" />
         <span class="form-error">⚠ Tags cannot contain special characters</span>
       </div>
-      <div class="tw-hint">focus:ring-2 focus:ring-orange-200 focus:border-orange-500</div>
+      <div class="tw-hint">focus:ring-2 focus:ring-brand-700 focus:border-brand-700</div>
     </div>
 
     <div>
@@ -969,12 +966,12 @@ scheduled: 2026-03-25T14:00Z</div>
       <div class="avatar-row" style="margin-bottom:16px;">
         <div class="avatar avatar-xs" style="background:var(--error-500)">J</div>
         <div class="avatar avatar-sm" style="background:var(--accent-teal)">E</div>
-        <div class="avatar avatar-md" style="background:var(--primary)">M</div>
+        <div class="avatar avatar-md" style="background:var(--primary);color:var(--on-primary)">M</div>
         <div class="avatar avatar-lg" style="background:var(--accent-sky)">A</div>
       </div>
       <div class="component-block-title">Avatar Stack</div>
       <div class="avatar-stack">
-        <div class="avatar avatar-md" style="background:var(--primary)">J</div>
+        <div class="avatar avatar-md" style="background:var(--primary);color:var(--on-primary)">J</div>
         <div class="avatar avatar-md" style="background:var(--error-500)">E</div>
         <div class="avatar avatar-md" style="background:var(--accent-teal)">M</div>
         <div class="avatar avatar-md" style="background:var(--accent-sky)">+3</div>
@@ -992,7 +989,7 @@ scheduled: 2026-03-25T14:00Z</div>
   <div class="card-showcase" style="margin-bottom:36px;">
     <div class="card">
       <div class="card-header">
-        <div class="card-icon" style="background:var(--primary-soft); color:var(--primary);">📊</div>
+        <div class="card-icon" style="background:var(--primary-soft); color:var(--primary-text);">📊</div>
         <span class="card-tag" style="background:var(--success-50);color:var(--success-700)">+12%</span>
       </div>
       <h3>Total Reach</h3>
@@ -1022,9 +1019,9 @@ scheduled: 2026-03-25T14:00Z</div>
   <div class="component-block-title">Post Preview Card</div>
   <div class="post-card">
     <div class="post-header">
-      <div class="avatar avatar-md" style="background:var(--primary)">S</div>
+      <div class="avatar avatar-md" style="background:var(--primary);color:var(--on-primary)">S</div>
       <div>
-        <div class="post-author">Social Suite</div>
+        <div class="post-author">Mento Social</div>
         <div class="post-handle">@socialsuite · Scheduled for 2:00 PM</div>
       </div>
       <div class="post-platforms">
@@ -1062,12 +1059,12 @@ scheduled: 2026-03-25T14:00Z</div>
 <section>
   <div class="section-label">08 - Navigation</div>
   <div class="section-title">Sidebar Pattern</div>
-  <div class="section-desc">Vertical nav with icon + label. Active state uses the brand-soft background with brand-700 text - this auto-rebrands. Notification badges always use error red.</div>
+  <div class="section-desc">Vertical nav with icon + label. Active items use Ink on Mento Lime. Notification badges always use error red.</div>
 
   <div class="nav-sample">
     <div class="nav-logo">
-      <div class="nav-logo-mark">S</div>
-      <div class="nav-logo-text">Social Suite</div>
+      <img src="../static/img/mento-social-mark.svg" width="32" alt="Mento Social">
+      <img src="../static/img/mento-social-wordmark-dark.svg" width="140" alt="">
     </div>
     <div class="nav-item active"><span class="nav-icon">🏠</span> Dashboard</div>
     <div class="nav-item"><span class="nav-icon">✏️</span> Compose</div>
@@ -1141,10 +1138,10 @@ scheduled: 2026-03-25T14:00Z</div>
       <tr><td>Primary button bg</td><td class="mono">var(--primary)</td><td class="mono">bg-brand-500</td><td><span class="swatch" style="background:var(--primary)"></span></td></tr>
       <tr><td>Primary hover</td><td class="mono">var(--primary-hover)</td><td class="mono">hover:bg-brand-600</td><td><span class="swatch" style="background:var(--primary-hover)"></span></td></tr>
       <tr><td>Soft background</td><td class="mono">var(--primary-soft)</td><td class="mono">bg-brand-50</td><td><span class="swatch" style="background:var(--primary-soft)"></span></td></tr>
-      <tr><td>Focus ring</td><td class="mono">var(--primary-ring)</td><td class="mono">ring-brand-200</td><td><span class="swatch" style="background:var(--primary-ring)"></span></td></tr>
-      <tr><td>Text on brand bg</td><td class="mono">var(--text-inverse)</td><td class="mono">text-white</td><td><span class="swatch" style="background:white;border-color:var(--neutral-300)"></span></td></tr>
+      <tr><td>Focus ring</td><td class="mono">var(--primary-ring)</td><td class="mono">ring-brand-700</td><td><span class="swatch" style="background:var(--primary-ring)"></span></td></tr>
+      <tr><td>Text on brand bg</td><td class="mono">var(--on-primary)</td><td class="mono">text-on-primary</td><td><span class="swatch" style="background:var(--on-primary);border-color:var(--neutral-300)"></span></td></tr>
       <tr><td>Body text</td><td class="mono">var(--text-primary)</td><td class="mono">text-stone-900</td><td><span class="swatch" style="background:var(--text-primary)"></span></td></tr>
-      <tr><td>Secondary text</td><td class="mono">var(--text-secondary)</td><td class="mono">text-stone-600</td><td><span class="swatch" style="background:var(--text-secondary)"></span></td></tr>
+      <tr><td>Secondary text</td><td class="mono">var(--text-secondary)</td><td class="mono">text-stone-500</td><td><span class="swatch" style="background:var(--text-secondary)"></span></td></tr>
       <tr><td>Muted text</td><td class="mono">var(--text-tertiary)</td><td class="mono">text-stone-500</td><td><span class="swatch" style="background:var(--text-tertiary)"></span></td></tr>
       <tr><td>Page background</td><td class="mono">var(--surface-1)</td><td class="mono">bg-stone-50</td><td><span class="swatch" style="background:var(--surface-1);border-color:var(--neutral-300)"></span></td></tr>
       <tr><td>Card background</td><td class="mono">var(--surface-0)</td><td class="mono">bg-white</td><td><span class="swatch" style="background:white;border-color:var(--neutral-300)"></span></td></tr>
@@ -1174,7 +1171,7 @@ scheduled: 2026-03-25T14:00Z</div>
     </div>
     <div class="guideline-card">
       <h4><span class="dont">✕</span> Don't use pure gray neutrals</h4>
-      <p>All neutrals use the stone scale (warm undertone). Pure grays feel cold and clinical. Stone keeps the interface approachable regardless of brand color.</p>
+      <p>Use Ink for headings, muted green-gray for secondary text and Mist for page backgrounds.</p>
     </div>
     <div class="guideline-card">
       <h4><span class="do">✓</span> Keep serif in display only</h4>
@@ -1190,7 +1187,7 @@ scheduled: 2026-03-25T14:00Z</div>
 </div>
 
 <div class="footer">
-  White-label design system for <strong>Social Suite</strong> - powered by BrightBean Orange, system fonts, and Tailwind CSS.
+  White-label design system for <strong>Mento Social</strong> - powered by Mento Lime, system fonts, and Tailwind CSS.
 </div>
 
 </body>

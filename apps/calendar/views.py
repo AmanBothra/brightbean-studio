@@ -5,13 +5,17 @@ import json
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
 from django.db.models import QuerySet
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_POST
+from django.utils.timezone import now as current_time
+from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.common.validators import is_valid_hex_color
 from apps.composer.models import ContentCategory, PlatformPost, Post
@@ -20,8 +24,10 @@ from apps.members.models import WorkspaceMembership
 from apps.social_accounts.models import SocialAccount
 from apps.workspaces.models import Workspace
 
+from .forms import RecurrenceForm
 from .holidays import get_holidays_for_range
-from .models import CustomCalendarEvent, PostingSlot, Queue, QueueEntry
+from .models import CustomCalendarEvent, PostingSlot, Queue, QueueEntry, RecurrenceRule
+from .tasks import configure_series, skip_occurrence
 
 # Common timezones for the publish page timezone dropdown
 COMMON_TIMEZONES = [
@@ -90,6 +96,64 @@ def _get_workspace(request, workspace_id):
     if not has_membership:
         raise PermissionDenied("You are not a member of this workspace.")
     return workspace
+
+
+@login_required
+@require_permission("create_posts")
+@require_http_methods(["GET", "POST"])
+def recurring_series(request, workspace_id, rule_id):
+    workspace = _get_workspace(request, workspace_id)
+    rule = get_object_or_404(RecurrenceRule.objects.select_related("post"), id=rule_id, post__workspace=workspace)
+    require_post_edit(request, rule.post)
+    can_manage = membership_permissions(request).get("publish_directly", False)
+    zone = ZoneInfo(workspace.effective_timezone or "UTC")
+    error = ""
+    if request.method == "POST":
+        if not can_manage:
+            raise PermissionDenied
+        action = request.POST.get("action")
+        if action == "skip":
+            copy_id = request.POST.get("occurrence", "")
+            if not copy_id.isascii() or not copy_id.isdecimal() or len(copy_id) > 18:
+                return HttpResponse("Invalid occurrence.", status=400)
+            occurrence = get_object_or_404(rule.occurrences, pk=copy_id, post__workspace=workspace)
+            require_post_edit(request, occurrence.post)
+            skip_occurrence(rule, occurrence)
+            messages.success(request, "Skipped this repeat. Other dates are unchanged.")
+            return redirect(request.path)
+        if action == "stop":
+            configure_series(rule.post, None)
+            messages.success(request, "Repeats stopped. Future scheduled copies have returned to drafts.")
+            return redirect(request.path)
+        if action != "update" or not rule.post.scheduled_at:
+            return HttpResponse("A scheduled original is required.", status=400)
+        form = RecurrenceForm(request.POST, start_date=rule.post.scheduled_at.astimezone(zone).date())
+        if form.is_valid():
+            configure_series(rule.post, form.cleaned_data)
+            messages.success(request, "Repeat schedule updated.")
+            return redirect(request.path)
+        error = " ".join(str(msg) for errors in form.errors.values() for msg in errors)
+
+    copies = (
+        rule.occurrences.filter(post__workspace=workspace)
+        .select_related("post")
+        .prefetch_related("post__platform_posts")
+        .order_by("-occurrence_date")
+    )
+    return render(
+        request,
+        "calendar/recurring_series.html",
+        {
+            "workspace": workspace,
+            "series": rule,
+            "zone": zone,
+            "now": current_time(),
+            "copies": Paginator(copies, 30).get_page(request.GET.get("page")),
+            "can_manage": can_manage,
+            "error": error,
+        },
+        status=400 if error else 200,
+    )
 
 
 def _parse_date(date_str, default=None):
@@ -180,7 +244,14 @@ def _get_filtered_platform_posts(workspace, request):
 
     qs = (
         PlatformPost.objects.filter(post__workspace_id=workspace.id)
-        .select_related("post", "post__author", "post__category", "social_account")
+        .select_related(
+            "post",
+            "post__author",
+            "post__category",
+            "social_account",
+            "post__recurrence_rule",
+            "post__recurrence_occurrence",
+        )
         # Chips render the post's first media thumbnail; without this each chip
         # would fire its own media_attachments + media_asset queries (N+1) on
         # every month/week/day render.

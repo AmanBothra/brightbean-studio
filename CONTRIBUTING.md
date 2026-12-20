@@ -1,4 +1,4 @@
-# Contributing to Brightbean
+# Contributing to Mento Social
 
 Thanks for your interest in contributing! This guide will help you get started.
 

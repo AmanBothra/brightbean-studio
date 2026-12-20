@@ -56,7 +56,7 @@ def _initialize(params: dict, context: dict[str, Any]) -> dict:
             # Static tool catalog; we don't send listChanged notifications.
             "tools": {"listChanged": False},
         },
-        "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+        "serverInfo": {"name": SERVER_NAME, "title": "Mento Social", "version": SERVER_VERSION},
     }
 
 

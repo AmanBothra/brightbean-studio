@@ -617,6 +617,10 @@ PUBLISHER_FIRST_COMMENT_MAX_RETRIES = env.int("PUBLISHER_FIRST_COMMENT_MAX_RETRI
 # that legitimately takes minutes, so it gets a much longer leash.
 PUBLISHER_STALE_PUBLISHING_TIMEOUT = env.int("PUBLISHER_STALE_PUBLISHING_TIMEOUT", default=900)
 PUBLISHER_PUBLISH_CONFIRM_TIMEOUT = env.int("PUBLISHER_PUBLISH_CONFIRM_TIMEOUT", default=1800)
+# Accepted upload, but the remote status endpoint cannot confirm its outcome.
+PUBLISHER_UNCONFIRMED_TIMEOUT = env.int("PUBLISHER_UNCONFIRMED_TIMEOUT", default=21600)
+if PUBLISHER_UNCONFIRMED_TIMEOUT <= 0:
+    raise ImproperlyConfigured("PUBLISHER_UNCONFIRMED_TIMEOUT must be positive (seconds).")
 # Publisher concurrency. MAX_CONCURRENT_PUBLISHES is a row limit on the due
 # query; the other two are a *Postgres connection budget*. Every thread the
 # publish engine spawns takes its own connection (Django connections are
@@ -733,7 +737,7 @@ MCP_PUBLIC_BASE_URL = env("MCP_PUBLIC_BASE_URL", default=APP_URL).rstrip("/")
 MCP_OAUTH_ISSUER_URL = env("MCP_OAUTH_ISSUER_URL", default=APP_URL).rstrip("/")
 
 OAUTH2_PROVIDER = {
-    "SCOPES": {"mcp": "Call BrightBean Studio MCP tools on your behalf"},
+    "SCOPES": {"mcp": "Call Mento Social MCP tools on your behalf"},
     "DEFAULT_SCOPES": ["mcp"],
     "PKCE_REQUIRED": True,
     # Keep token issuance, discovery and redirects on the same issuer.

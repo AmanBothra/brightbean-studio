@@ -36,14 +36,14 @@ class NoncedSwagger(Swagger):
 
 
 api = NinjaAPI(
-    title="Brightbean Agent API",
+    title="Mento Social Agent API",
     version="1.0.0",
     description=(
         "Programmatic access for external AI agents. Authentication is via "
         "scoped bearer tokens; create one from the Organization → API Keys "
-        "page in the Brightbean Studio settings.\n\n"
+        "page in the Mento Social settings.\n\n"
         "**User-Agent.** Send a `User-Agent` header naming your client "
-        "(e.g. `my-agent/1.0`). The hosted Studio sits behind Cloudflare, "
+        "(e.g. `my-agent/1.0`). The hosted Mento Social instance sits behind Cloudflare, "
         "which rejects Python's standard-library default "
         "(`Python-urllib/3.x`) with 403 and a plain-text `error code: 1010` "
         "body before the request reaches the API. Any value of your own "

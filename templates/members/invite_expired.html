@@ -1,15 +1,17 @@
+{% load static %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Invitation Expired - Brightbean</title>
+    <title>Invitation Expired - Mento Social</title>
+    {% include "partials/_favicons.html" %}
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
         body {
             font-family: system-ui, -apple-system, sans-serif;
-            background: #FAFAF9;
-            color: #1C1917;
+            background: #F5F7F2;
+            color: #111310;
             min-height: 100vh;
             display: flex;
             align-items: center;
@@ -18,7 +20,7 @@
         }
         .card {
             background: #FFFFFF;
-            border: 1px solid #E7E5E4;
+            border: 1px solid #DDE4D5;
             border-radius: 16px;
             padding: 40px;
             max-width: 440px;
@@ -26,14 +28,14 @@
             text-align: center;
             box-shadow: 0 1px 3px rgba(0,0,0,0.04);
         }
-        .logo { font-size: 18px; font-weight: 800; color: #F97316; margin-bottom: 24px; letter-spacing: -0.02em; }
-        .icon { margin-bottom: 16px; color: #A8A29E; }
-        h1 { font-size: 20px; font-weight: 700; margin-bottom: 8px; color: #1C1917; }
-        .message { font-size: 15px; color: #78716C; line-height: 1.6; margin-bottom: 24px; }
+        .logo { font-size: 18px; font-weight: 800; color: #111310; margin-bottom: 24px; letter-spacing: -0.02em; }
+        .icon { margin-bottom: 16px; color: #5D6558; }
+        h1 { font-size: 20px; font-weight: 700; margin-bottom: 8px; color: #111310; }
+        .message { font-size: 15px; color: #5D6558; line-height: 1.6; margin-bottom: 24px; }
         .link {
             display: inline-block;
             font-size: 14px;
-            color: #F97316;
+            color: #111310;
             text-decoration: none;
             font-weight: 600;
         }
@@ -42,7 +44,7 @@
 </head>
 <body>
     <div class="card">
-        <div class="logo">Brightbean</div>
+        <div class="logo"><img src="{% static 'img/mento-social-mark.svg' %}" width="32" height="32" alt="" style="vertical-align: middle; margin-right: 8px;">Mento Social</div>
         <div class="icon">
             <svg width="48" height="48" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="display: inline-block;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
         </div>
@@ -50,7 +52,7 @@
         <p class="message">
             This invitation link is no longer valid. It may have expired or already been used. Please contact your organization admin to request a new invitation.
         </p>
-        <a href="/" class="link">Go to Brightbean</a>
+        <a href="/" class="link">Go to Mento Social</a>
     </div>
 </body>
 </html>

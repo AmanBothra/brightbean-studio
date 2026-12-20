@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% load tz %}
+{% block title %}Recurring posts · {{ workspace.name }}{% endblock %}
+{% block page_title %}Recurring posts{% endblock %}
+{% block content %}
+{% timezone zone %}
+<div class="max-w-4xl mx-auto space-y-5">
+    <a class="text-sm text-stone-600 hover:text-brand-900" href="{% url 'calendar:calendar' workspace_id=workspace.id %}">← Back to calendar</a>
+    <div class="space-y-2">
+        <div class="flex items-center gap-2">
+            <span class="rounded-full bg-brand-100 text-brand-800 px-2.5 py-1 text-xs font-semibold">{% if series.is_active %}Recurring{% else %}Stopped{% endif %}</span>
+            <span class="text-xs text-stone-500">{{ workspace.effective_timezone }}</span>
+        </div>
+        <h2 class="text-xl font-semibold text-stone-900 break-words">{{ series.post.title|default:series.post.caption_snippet|default:"Recurring post" }}</h2>
+        <a class="text-sm text-brand-700 hover:underline" href="{% url 'composer:compose_edit' workspace_id=workspace.id post_id=series.post_id %}">Open original · {{ series.post.scheduled_at|date:"M j, Y · H:i"|default:"No scheduled time" }}</a>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+        <section class="bg-white border border-stone-200 rounded-xl p-5 space-y-4">
+            <h3 class="font-semibold text-stone-900">Repeat schedule</h3>
+            {% if error %}<p role="alert" class="text-sm text-red-700">{{ error }}</p>{% endif %}
+            {% if can_manage and series.post.scheduled_at %}
+            <form method="post" class="space-y-3">
+                {% csrf_token %}
+                {% include "calendar/partials/recurrence_fields.html" %}
+                <p class="text-xs text-stone-500">New dates use the original. Removing dates returns future scheduled copies to drafts. Adding dates back restores untouched copies. Skipped dates stay skipped.</p>
+                <button type="submit" name="action" value="update" class="w-full rounded-lg bg-brand-500 hover:bg-brand-600 text-on-primary text-sm font-semibold px-3 py-2">{% if series.is_active %}Save repeat schedule{% else %}Resume repeating{% endif %}</button>
+            </form>
+            {% else %}
+            <p class="text-sm text-stone-600">{{ series.get_frequency_display }} · Interval {{ series.interval }}</p>
+            {% endif %}
+            {% if can_manage and series.is_active %}
+            <details class="border-t border-stone-100 pt-3">
+                <summary class="cursor-pointer text-sm font-medium text-red-700">Stop repeating</summary>
+                <p class="text-xs text-stone-600 my-3">This keeps the original and published posts. Future scheduled copies return to drafts.</p>
+                <form method="post">{% csrf_token %}
+                    <button type="submit" name="action" value="stop" class="rounded-lg bg-red-600 text-white text-sm font-semibold px-3 py-2">Confirm stop</button>
+                </form>
+            </details>
+            {% endif %}
+        </section>
+        <section class="lg:col-span-2 bg-white border border-stone-200 rounded-xl overflow-hidden">
+            <div class="p-5">
+                <h3 class="font-semibold text-stone-900">All recurrences ({{ copies.paginator.count }})</h3>
+                <p class="text-xs text-stone-500 mt-1">Open a copy to edit just that date. Deleting a copy skips its date permanently.</p>
+            </div>
+            {% for item in copies %}
+            <div class="flex items-center gap-3 px-5 py-3 border-t border-stone-100 hover:bg-stone-50">
+            <a class="flex items-center flex-1 min-w-0 justify-between gap-3" href="{% url 'composer:compose_edit' workspace_id=workspace.id post_id=item.post_id %}">
+                <div class="min-w-0">
+                    <p class="text-sm font-medium text-stone-900">{% if item.post.scheduled_at %}{{ item.post.scheduled_at|date:"D, M j, Y · H:i" }}{% else %}{{ item.occurrence_date|date:"D, M j, Y" }} · Unscheduled{% endif %}</p>
+                    <p class="text-xs text-stone-500 truncate">{{ item.post.title|default:item.post.caption_snippet|default:"Untitled" }}</p>
+                </div>
+                <span class="text-xs font-medium text-stone-600">{{ item.post.get_status_display }} →</span>
+            </a>
+            {% if can_manage and item.post.status == "scheduled" and item.post.scheduled_at > now %}
+            <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="occurrence" value="{{ item.pk }}">
+                <button name="action" value="skip" class="text-xs font-semibold text-stone-600 rounded-lg border border-stone-200 py-1.5 px-3 hover:bg-stone-100" title="Return this repeat to drafts">Skip</button>
+            </form>
+            {% endif %}
+            </div>
+            {% empty %}
+            <p class="text-sm text-stone-500 px-5 pb-5">No copies in this series yet.</p>
+            {% endfor %}
+            {% if copies.has_other_pages %}
+            <div class="flex items-center justify-between p-4 text-sm">
+                {% if copies.has_previous %}<a href="?page={{ copies.previous_page_number }}">Previous</a>{% endif %}
+                <span>{{ copies.number }} / {{ copies.paginator.num_pages }}</span>
+                {% if copies.has_next %}<a href="?page={{ copies.next_page_number }}">Next</a>{% endif %}
+            </div>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endtimezone %}
+{% endblock %}

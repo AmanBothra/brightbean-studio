@@ -9,7 +9,7 @@ the per-account override list; nothing is attached to the post server-side.
 {% if assets %}
 <div class="grid grid-cols-3 sm:grid-cols-4 gap-3">
     {% for asset in assets %}
-    <div class="group relative rounded-xl overflow-hidden border border-stone-200 aspect-square cursor-pointer hover:border-orange-400 hover:shadow-md transition-all duration-150"
+    <div class="group relative rounded-xl overflow-hidden border border-stone-200 aspect-square cursor-pointer hover:border-brand-400 hover:shadow-md transition-all duration-150"
          @click="$dispatch('override-media-selected', {
              id: '{{ asset.id }}',
              url: '{% if asset.file %}{{ asset.file.url|escapejs }}{% endif %}',

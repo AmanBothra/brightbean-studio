@@ -9,7 +9,7 @@ Alpine `accId` and `accHasVideo()` (the account's own media when it has some) co
 the include site.
 {% endcomment %}
 <button type="button"
-        class="w-[140px] min-h-[104px] flex-shrink-0 rounded-lg border border-stone-200 bg-white flex flex-col items-center justify-center gap-2 p-3 hover:border-orange-400 transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+        class="w-[140px] min-h-[104px] flex-shrink-0 rounded-lg border border-stone-200 bg-white flex flex-col items-center justify-center gap-2 p-3 hover:border-brand-400 transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         :disabled="!accHasVideo(accId)"
         :title="accHasVideo(accId) ? 'Pick a frame from your video' : 'Attach a video first'"
         @click="openFramePicker(accId, '{{ mode }}')">

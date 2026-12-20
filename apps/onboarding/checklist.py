@@ -32,7 +32,7 @@ def get_checklist_items(workspace):
                 "social_accounts:connect",
                 kwargs={"workspace_id": workspace_id},
             ),
-            "icon_color": "sky",
+            "icon_color": "brand",
             "icon_svg": '<path d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101"/><path d="M10.172 13.828a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/>',
         },
         {
@@ -44,7 +44,7 @@ def get_checklist_items(workspace):
                 "composer:compose",
                 kwargs={"workspace_id": workspace_id},
             ),
-            "icon_color": "sky",
+            "icon_color": "brand",
             "icon_svg": '<path d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>',
         },
         {
@@ -56,7 +56,7 @@ def get_checklist_items(workspace):
                 "composer:create_landing",
                 kwargs={"workspace_id": workspace_id},
             ),
-            "icon_color": "sky",
+            "icon_color": "brand",
             "icon_svg": '<path d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/>',
         },
         {
@@ -68,7 +68,7 @@ def get_checklist_items(workspace):
                 workspace_role=WorkspaceMembership.WorkspaceRole.CLIENT,
             ).exists(),
             "url": reverse("members:list"),
-            "icon_color": "sky",
+            "icon_color": "brand",
             "icon_svg": '<path d="M16 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="8.5" cy="7" r="4"/><path d="M20 8v6m3-3h-6"/>',
         },
     ]

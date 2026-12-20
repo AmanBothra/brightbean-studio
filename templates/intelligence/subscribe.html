@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load intelligence_extras humanize %}
 
-{% block title %}Activate Intelligence - {{ organization.name }} - Brightbean{% endblock %}
+{% block title %}Activate Intelligence - {{ organization.name }} - Mento Social{% endblock %}
 
 {% block page_header %}
 <div class="flex items-start justify-between gap-4 mb-4 lg:mb-[25px]">
@@ -27,10 +27,10 @@
     {% if resumable_attempt %}
     {% comment %} Resume CTA, a teammate started checkout already. {% endcomment %}
     <div class="mb-6 p-4 rounded-xl border-l-4 flex items-start gap-3"
-         style="border-color: var(--primary); background: var(--primary-soft, #fff7ed);">
-        <svg class="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary);"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+         style="border-color: var(--primary); background: var(--primary-soft);">
+        <svg class="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary-text);"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
         <div class="flex-1 min-w-0">
-            <h2 class="text-sm font-semibold" style="color: var(--primary);">Resume your checkout</h2>
+            <h2 class="text-sm font-semibold" style="color: var(--primary-text);">Resume your checkout</h2>
             <p class="text-sm mt-1 text-stone-700">
                 Someone in your org already started a checkout for this organization.
             </p>
@@ -92,7 +92,7 @@
                 {% endcomment %}
                 <label class="relative block rounded-xl border-2 p-5 cursor-pointer transition-all bg-white plan-card"
                        data-popular="{% if forloop.counter == 2 %}1{% endif %}"
-                       style="border-color: #e7e5e4;">
+                       style="border-color: #DDE4D5;">
                     {% comment %}
                       Middle plan is checked by default (forloop.counter == 2
                       in a 3-plan layout = the "Most popular" Standard plan).
@@ -104,7 +104,7 @@
                            class="sr-only" required{% if forloop.counter == 2 %} checked{% endif %}>
                     {% if forloop.counter == 2 %}
                     <span class="absolute -top-2.5 right-4 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide"
-                          style="background: var(--primary); color: white; box-shadow: 0 2px 6px rgba(249, 115, 22, 0.3);">
+                          style="background: var(--primary); color: var(--on-primary); box-shadow: 0 2px 6px rgba(111,137,20, 0.3);">
                         Most popular
                     </span>
                     {% endif %}
@@ -112,8 +112,8 @@
                     <div class="flex items-start justify-between gap-2">
                         <div class="text-base font-semibold text-stone-900">{{ plan.name }}</div>
                         <span class="plan-card-check w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0"
-                              style="border-color: #d6d3d1;">
-                            <svg class="plan-card-check-icon w-3 h-3 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: white;"><polyline points="20 6 9 17 4 12"/></svg>
+                              style="border-color: #BDC7B4;">
+                            <svg class="plan-card-check-icon w-3 h-3 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--on-primary);"><polyline points="20 6 9 17 4 12"/></svg>
                         </span>
                     </div>
 
@@ -124,7 +124,7 @@
 
                     <ul class="mt-4 space-y-2 text-xs text-stone-600">
                         <li class="flex items-start gap-2">
-                            <svg class="w-3.5 h-3.5 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary);"><polyline points="20 6 9 17 4 12"/></svg>
+                            <svg class="w-3.5 h-3.5 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary-text);"><polyline points="20 6 9 17 4 12"/></svg>
                             <span><span class="font-semibold text-stone-900 tabular-nums">{{ plan.monthly_credits|intcomma }}</span> credits / month</span>
                         </li>
                     </ul>
@@ -139,27 +139,27 @@
                         <div class="text-[10px] uppercase tracking-wide text-stone-500 font-semibold mb-2">All six tools included</div>
                         <ul class="space-y-1.5 text-xs text-stone-600">
                             <li class="flex items-start gap-2">
-                                <svg class="w-3 h-3 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary);"><polyline points="20 6 9 17 4 12"/></svg>
+                                <svg class="w-3 h-3 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary-text);"><polyline points="20 6 9 17 4 12"/></svg>
                                 <span>Score packaging</span>
                             </li>
                             <li class="flex items-start gap-2">
-                                <svg class="w-3 h-3 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary);"><polyline points="20 6 9 17 4 12"/></svg>
+                                <svg class="w-3 h-3 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary-text);"><polyline points="20 6 9 17 4 12"/></svg>
                                 <span>Score video hook</span>
                             </li>
                             <li class="flex items-start gap-2">
-                                <svg class="w-3 h-3 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary);"><polyline points="20 6 9 17 4 12"/></svg>
+                                <svg class="w-3 h-3 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary-text);"><polyline points="20 6 9 17 4 12"/></svg>
                                 <span>Benchmark channel</span>
                             </li>
                             <li class="flex items-start gap-2">
-                                <svg class="w-3 h-3 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary);"><polyline points="20 6 9 17 4 12"/></svg>
+                                <svg class="w-3 h-3 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary-text);"><polyline points="20 6 9 17 4 12"/></svg>
                                 <span>Benchmark video</span>
                             </li>
                             <li class="flex items-start gap-2">
-                                <svg class="w-3 h-3 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary);"><polyline points="20 6 9 17 4 12"/></svg>
+                                <svg class="w-3 h-3 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary-text);"><polyline points="20 6 9 17 4 12"/></svg>
                                 <span>Research content gaps</span>
                             </li>
                             <li class="flex items-start gap-2">
-                                <svg class="w-3 h-3 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary);"><polyline points="20 6 9 17 4 12"/></svg>
+                                <svg class="w-3 h-3 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color: var(--primary-text);"><polyline points="20 6 9 17 4 12"/></svg>
                                 <span>List niches</span>
                             </li>
                         </ul>
@@ -183,7 +183,7 @@
                 <input type="email" name="billing_email" id="billing_email"
                        value="{{ billing_email }}"
                        class="w-full max-w-md px-3 py-2 text-sm rounded-lg outline-none transition-colors"
-                       style="border: 1px solid var(--border, #e7e5e4); background: var(--surface-0, white);">
+                       style="border: 1px solid var(--border, #DDE4D5); background: var(--surface-0, white);">
             </div>
         </div>
 
@@ -212,11 +212,11 @@
        not include the specific combinations used here.
     */
     .plan-card:hover {
-        border-color: var(--primary-muted, #fed7aa) !important;
+        border-color: var(--primary-muted) !important;
     }
     label.plan-card:has(> input[type="radio"]:checked) {
         border-color: var(--primary) !important;
-        background: var(--primary-soft, #fff7ed);
+        background: var(--primary-soft);
     }
     label.plan-card:has(> input[type="radio"]:checked) .plan-card-check {
         border-color: var(--primary);
@@ -226,7 +226,7 @@
         display: block !important;
     }
     label.plan-card[data-popular="1"] {
-        box-shadow: 0 4px 16px rgba(249, 115, 22, 0.10);
+        box-shadow: 0 4px 16px rgba(111,137,20, 0.10);
     }
 </style>
 {% endblock %}

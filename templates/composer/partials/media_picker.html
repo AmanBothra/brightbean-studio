@@ -6,7 +6,7 @@ Context: assets, workspace, post (optional).
 {% if assets %}
 <div class="grid grid-cols-4 gap-3">
     {% for asset in assets %}
-    <div class="group relative rounded-xl overflow-hidden border border-stone-200 aspect-square cursor-pointer hover:border-orange-400 hover:shadow-md transition-all duration-150"
+    <div class="group relative rounded-xl overflow-hidden border border-stone-200 aspect-square cursor-pointer hover:border-brand-400 hover:shadow-md transition-all duration-150"
          {% if post %}
          hx-post="{% url 'composer:attach_media' workspace_id=workspace.id post_id=post.id %}"
          {% else %}

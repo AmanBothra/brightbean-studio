@@ -169,6 +169,23 @@ class RecurrenceRule(models.Model):
         return f"RecurrenceRule({self.frequency} every {self.interval}) for {self.post_id}"
 
 
+class RecurrenceOccurrence(models.Model):
+    """One reserved local date per series. Deleting a post leaves the date skipped."""
+
+    rule = models.ForeignKey(RecurrenceRule, on_delete=models.CASCADE, related_name="occurrences")
+    occurrence_date = models.DateField()
+    # Only a series change can set this. A user-cancelled copy stays cancelled.
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+    post = models.OneToOneField(
+        "composer.Post", null=True, on_delete=models.SET_NULL, related_name="recurrence_occurrence"
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["rule", "occurrence_date"], name="unique_series_local_date"),
+        ]
+
+
 class CustomCalendarEvent(models.Model):
     """Custom event on the workspace calendar (e.g., product launch, campaign start).
 

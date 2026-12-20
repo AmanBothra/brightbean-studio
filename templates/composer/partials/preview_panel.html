@@ -10,11 +10,11 @@ Each preview renders its own media_items: the account's own media when it has so
     <div class="preview-card" style="animation: slideUp 200ms {{ forloop.counter0|add:0 }}50ms cubic-bezier(0.16,1,0.3,1) both">
 
         <!-- Platform label + char badge -->
-        <div class="px-3.5 py-2 border-b flex items-center gap-2" style="border-color: #E7E5E4;">
+        <div class="px-3.5 py-2 border-b flex items-center gap-2" style="border-color: #DDE4D5;">
             {% if p.account.platform != "youtube" %}{% include "partials/_platform_icon.html" with platform=p.account.platform size="sm" %}{% endif %}
             <span class="text-[11px] font-semibold text-stone-500 flex-1">{% if p.is_story %}Instagram Story{% elif p.account.platform == "youtube" %}YouTube Preview{% else %}{{ p.account.platform|title }} Preview{% endif %}</span>
             {% if p.has_media_override %}
-            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-orange-50 text-orange-700" title="This platform publishes its own media instead of the post's">Own media</span>
+            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-brand-50 text-brand-700" title="This platform publishes its own media instead of the post's">Own media</span>
             {% endif %}
             {% if not p.is_story %}
             <span class="text-[10px] font-semibold tabular-nums px-2 py-0.5 rounded-full
@@ -99,7 +99,7 @@ Each preview renders its own media_items: the account's own media when it has so
         <div class="bg-white">
             <div class="flex items-center gap-2.5 px-3 py-2.5">
                 {% if p.account.avatar_url %}
-                <img src="{{ p.account.avatar_url }}" class="w-8 h-8 rounded-full object-cover" style="border: 2px solid #E7E5E4;">
+                <img src="{{ p.account.avatar_url }}" class="w-8 h-8 rounded-full object-cover" style="border: 2px solid #DDE4D5;">
                 {% else %}
                 <div class="w-8 h-8 rounded-full flex items-center justify-center text-[10px] font-bold text-white" style="background: linear-gradient(135deg, #F58529, #DD2A7B, #8134AF);">{{ p.account.account_name|default:p.account.account_handle|make_list|first|upper }}</div>
                 {% endif %}

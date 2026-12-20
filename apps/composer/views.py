@@ -24,6 +24,9 @@ from django.utils.html import strip_tags
 from django.utils.text import get_text_list
 from django.views.decorators.http import require_GET, require_POST
 
+from apps.calendar.forms import RecurrenceForm
+from apps.calendar.models import RecurrenceRule
+from apps.calendar.tasks import configure_series
 from apps.common.validators import (
     is_safe_url,
     parse_and_truncate_tag_string,
@@ -1087,7 +1090,12 @@ def compose(request, workspace_id, post_id=None):
         if cid and cid in asset_url_map:
             extra["cover_image_url"] = asset_url_map[cid]
 
+    occurrence = getattr(post, "recurrence_occurrence", None)
+    series = occurrence.rule if occurrence else getattr(post, "recurrence_rule", None)
     context = {
+        "series": series,
+        "recurrence_request_id": uuid.uuid4(),
+        "can_set_recurrence": can_publish and not occurrence and (not post or not account_filter),
         "workspace": workspace,
         "post": post,
         "form": form,
@@ -1314,16 +1322,60 @@ def _capture_proposed_publish_at(post, post_id, workspace, form, *, clear_when_b
     post.proposed_publish_at = proposed
 
 
+def _recurrence_settings(request, post, start_date):
+    """Return (settings, early response). None leaves a series alone, {} stops it."""
+    repeat = request.POST.get("make_recurring", "").lower() in {"1", "on", "true", "yes"}
+    if not repeat and not ("recurrence_present" in request.POST and hasattr(post, "recurrence_rule")):
+        return None, None
+    if not membership_permissions(request).get("publish_directly"):
+        raise PermissionDenied
+    if not post._state.adding and (_get_account_scope(request) or hasattr(post, "recurrence_occurrence")):
+        return None, JsonResponse({"errors": {"recurrence": "Manage the series from the original post."}}, status=400)
+    if not repeat:
+        return {}, None
+
+    form = RecurrenceForm(request.POST, start_date=start_date)
+    if not form.is_valid():
+        return None, JsonResponse({"errors": form.errors}, status=400)
+    selected = set(_parse_selected_account_ids(request.POST.get("selected_accounts", "")))
+    if not selected or SocialAccount.objects.filter(workspace=post.workspace, pk__in=selected).count() != len(selected):
+        return None, JsonResponse({"errors": {"recurrence": "Choose an account in this workspace."}}, status=400)
+
+    # Scope the browser retry key per membership. Serialize concurrent retries
+    # before either request can create a separate source and its own series.
+    key = form.cleaned_data["recurrence_request_id"]
+    if key and post._state.adding:
+        member = WorkspaceMembership.objects.select_for_update().get(pk=request.workspace_membership.pk)
+        key = uuid.uuid5(member.pk, str(key))
+        form.cleaned_data["recurrence_request_id"] = key
+        previous = RecurrenceRule.objects.filter(
+            pk=key, post__workspace=post.workspace, post__author=request.user
+        ).first()
+        if previous:
+            if request.htmx:
+                return None, HttpResponse(status=204)
+            return None, redirect("composer:compose_edit", workspace_id=post.workspace_id, post_id=previous.post_id)
+    return form.cleaned_data, None
+
+
 @login_required
 @require_permission("create_posts")
 @require_POST
 def save_post(request, workspace_id, post_id=None):
-    """Save or update a post (draft, schedule, or publish action)."""
+    """Commit the original schedule, its platform rows and all repeats together."""
+    if request.POST.get("action") == "schedule":
+        with transaction.atomic():
+            return _save_post(request, workspace_id, post_id)
+    return _save_post(request, workspace_id, post_id)
+
+
+def _save_post(request, workspace_id, post_id):
     workspace = _get_workspace(request, workspace_id)
     action = request.POST.get("action", "save_draft")
-
+    recurrence = None
     if post_id:
-        post = get_object_or_404(Post, id=post_id, workspace=workspace)
+        posts = Post.objects.select_for_update() if action == "schedule" else Post.objects.all()
+        post = get_object_or_404(posts, id=post_id, workspace=workspace)
         # Enforce edit permissions: authors can edit their own, others need edit_others_posts
         membership = request.workspace_membership
         perms = membership.effective_permissions if membership else {}
@@ -1386,6 +1438,9 @@ def save_post(request, workspace_id, post_id=None):
                     {"errors": {"schedule": "Scheduled time must be in the future."}},
                     status=400,
                 )
+            recurrence, response = _recurrence_settings(request, post, form.cleaned_data["scheduled_date"])
+            if response is not None:
+                return response
             post.scheduled_at = aware_dt
             # A committed schedule supersedes any draft-stage proposal.
             post.proposed_publish_at = None
@@ -1409,8 +1464,6 @@ def save_post(request, workspace_id, post_id=None):
         pending_target = "scheduled"
         initial_status = "scheduled"
     elif action == "add_to_queue":
-        from django.db import transaction
-
         from apps.calendar.services import QueueFullError, add_to_queue
 
         queue_id = request.POST.get("queue_id")
@@ -1457,8 +1510,6 @@ def save_post(request, workspace_id, post_id=None):
             )
         return redirect("composer:compose_edit", workspace_id=workspace.id, post_id=post.id)
     elif action == "add_to_queue_priority":
-        from django.db import transaction
-
         from apps.calendar.services import QueueFullError, add_to_queue
 
         queue_id = request.POST.get("queue_id")
@@ -1561,36 +1612,6 @@ def save_post(request, workspace_id, post_id=None):
     # Sync any new tags to the Tag model
     _sync_tags_to_model(workspace, post.tags)
 
-    # Handle recurring post creation
-    make_recurring = request.POST.get("make_recurring")
-    if make_recurring and action == "schedule" and post.scheduled_at:
-        from apps.calendar.models import RecurrenceRule
-
-        frequency = request.POST.get("recurrence_frequency", "weekly")
-        interval_str = request.POST.get("recurrence_interval", "1")
-        end_date_str = request.POST.get("recurrence_end_date", "")
-        try:
-            interval_val = int(interval_str)
-        except ValueError, TypeError:
-            interval_val = 1
-        end_date_val = None
-        if end_date_str:
-            try:
-                from datetime import date as date_cls
-
-                end_date_val = date_cls.fromisoformat(end_date_str)
-            except ValueError, TypeError:
-                pass
-        RecurrenceRule.objects.update_or_create(
-            post=post,
-            defaults={
-                "frequency": frequency,
-                "interval": interval_val,
-                "end_date": end_date_val,
-                "is_active": True,
-            },
-        )
-
     # Sync platform posts (newly-created rows inherit ``initial_status`` for
     # this action — e.g. "scheduled" for schedule/publish_now, "draft" for
     # save_draft).
@@ -1621,6 +1642,10 @@ def save_post(request, workspace_id, post_id=None):
     # out of review.
     if pending_target:
         _transition_post_children(post, pending_target, only=_without_reverted(post, scoped_ids, reverted))
+
+    # Generate only after child transitions, media and approval checks have settled.
+    if recurrence is not None:
+        configure_series(post, recurrence, new_id=recurrence.get("recurrence_request_id") if not post_id else None)
 
     # Save version
     _save_version(post, request.user)

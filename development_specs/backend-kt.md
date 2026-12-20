@@ -1,6 +1,6 @@
-# BrightBean Studio backend knowledge transfer
+# Mento Social backend knowledge transfer
 
-BrightBean lets a team manage social accounts for several clients. A **workspace** separates each client's work. A **Post** holds the team's shared content. A **PlatformPost** holds the decision, time and delivery outcome for **one destination account**. Start with that child record when someone asks why a post did or didn't go live.
+Mento Social lets a team manage social accounts for several clients. A **workspace** separates each client's work. A **Post** holds the team's shared content. A **PlatformPost** holds the decision, time and delivery outcome for **one destination account**. Start with that child record when someone asks why a post did or didn't go live.
 
 [Open the flow diagram](backend-flow.svg) · [Local setup](../README.md#local-development) · [Operations](#operations) · [Troubleshooting](#troubleshooting) · [Developer handoff](#developer-handoff)
 
@@ -115,6 +115,12 @@ The [browser routes](../apps/composer/urls.py) include idea boards, conversion t
 | `CustomCalendarEvent` | Workspace calendar context. Only scheduled channel records enter publishing. |
 
 `proposed_publish_at` is a suggestion. `sync_post_scheduled_at` mirrors the earliest child schedule onto the parent and clears a superseded proposal. **Publish now** schedules for the current time. Django stores times in UTC. Compare the workspace timezone when investigating an unexpected calendar date. The [organization calendar](../apps/organizations/views.py) brings workspace schedules together.
+
+### Recurring posts
+
+1. Composer submits **Make recurring** with the first scheduled post. [The form](../apps/calendar/forms.py) accepts intervals of 1–365 days, weeks or months and an optional inclusive end date. The browser supplies a request ID scoped to the membership so a repeated submit reuses the series.
+2. [configure_series](../apps/calendar/tasks.py) locks the source and rule and creates independent posts, channel rows and media links up to 90 days ahead. The daily worker extends that window in the workspace timezone. Required reviews and blocked channels produce drafts. Scheduled channels enter the usual publisher.
+3. [RecurrenceOccurrence](../apps/calendar/models.py) reserves each local date once per rule. Moving, editing or deleting a copy keeps that reservation. Two different series may share the same caption. The [series screen](../templates/calendar/recurring_series.html) lets editors change the pattern, skip one repeat, stop or resume. A resume can restore untouched drafts withdrawn by the series. Manually skipped copies stay out.
 
 ## Approval and delivery
 
@@ -232,7 +238,7 @@ Manage keys at `/organizations/api-keys/`. [Key services](../apps/api_keys/servi
 
 ### Optional hosted integration
 
-[BrightBean Intelligence](../apps/intelligence/) stays installed for migrations. Routes and recurring reconciliation depend on all five settings being populated. These are `INTELLIGENCE_INTERNAL_URL`, `INTELLIGENCE_PUBLIC_URL`, `STUDIO_DEPLOYMENT_ID`, `STUDIO_SHARED_SECRET` and `STUDIO_BASE_URL`. [Clients](../apps/intelligence/services/client.py) separate internal provisioning from usage requests. Checkout attempts, pending activations, organization subscriptions and usage events track the lifecycle. [Background tasks](../apps/intelligence/tasks.py) retry provisioning and reconcile subscription state. Local publishing works with this integration disabled.
+[Mento Social Intelligence](../apps/intelligence/) stays installed for migrations. Routes and recurring reconciliation depend on all five settings being populated. These are `INTELLIGENCE_INTERNAL_URL`, `INTELLIGENCE_PUBLIC_URL`, `STUDIO_DEPLOYMENT_ID`, `STUDIO_SHARED_SECRET` and `STUDIO_BASE_URL`. [Clients](../apps/intelligence/services/client.py) separate internal provisioning from usage requests. Checkout attempts, pending activations, organization subscriptions and usage events track the lifecycle. [Background tasks](../apps/intelligence/tasks.py) retry provisioning and reconcile subscription state. Local publishing works with this integration disabled.
 
 ## Operations
 
@@ -261,7 +267,7 @@ App initialization connects `post_migrate` handlers. Most call [register_recurri
 | 5 minutes | Check inbox sync eligibility and SLA obligations |
 | Hourly | Analytics sync, approval reminders, pending upload cleanup, stale idempotency cleanup, retry YouTube revocations |
 | 6 hours | Schedule account health checks and, when enabled, reconcile Intelligence |
-| Daily | Expired sessions, mail counters, orphaned media sweep, API usage retention and YouTube retention task |
+| Daily | Extend recurring post schedules, expire sessions, reset mail counters, sweep orphaned media and run API usage and YouTube retention tasks |
 
 These are registration intervals. Busy slots, retries, provider budgets and eligibility affect actual completion. Media processing, first comments and individual backfills also arrive on demand. Check task logs for `lane`, `dispatch_delay_seconds` and `duration_seconds`.
 
@@ -294,12 +300,18 @@ For one campaign, open `.venv/bin/python manage.py shell`. Replace the two place
 from django.db.models import Count
 from apps.composer.models import PlatformPost
 
-targets = PlatformPost.objects.filter(
-    post__workspace_id="<workspace-uuid>", post_id="<post-uuid>"
-).annotate(attempts=Count("publish_logs"))
+targets = PlatformPost.objects.filter(post__workspace_id="<workspace-uuid>", post_id="<post-uuid>").annotate(
+    attempts=Count("publish_logs")
+)
 for row in targets.values(
-    "id", "social_account__platform", "status", "scheduled_at",
-    "next_retry_at", "retry_count", "attempts", "published_at",
+    "id",
+    "social_account__platform",
+    "status",
+    "scheduled_at",
+    "next_retry_at",
+    "retry_count",
+    "attempts",
+    "published_at",
 ):
     print(row)
 ```
@@ -313,10 +325,10 @@ for row in targets.values(
 | Integration returns 401, 403 or 429 | Check HTTPS and token validity, then workspace, issuer permissions, account scope and rate budgets. A scoped object lookup can also return 404. |
 | Invitations or alerts seem missing | Check the development console, delivery rows, suppression, preferences, quiet hours, budgets and retry jobs. |
 
-**Two implementation details to check before relying on configuration**
+**Recurring dates and publisher confirmation**
 
-- [generate_recurring_posts](../apps/calendar/tasks.py) exists, but the current code has no automatic registration for it. Weekly posting slots and automatic generation of recurring content are different features.
-- [The example environment](../.env.example) lists `PUBLISHER_UNCONFIRMED_TIMEOUT`. [Base settings](../config/settings/base.py) do not currently read it. The engine falls back to six hours unless a settings module explicitly defines it.
+- If dates stop appearing, check the rule, the original schedule, the workspace timezone and the daily `generate_recurring_posts` job registered by [CalendarConfig](../apps/calendar/apps.py). Deleted and skipped dates remain reserved.
+- [Base settings](../config/settings/base.py) read `PUBLISHER_UNCONFIRMED_TIMEOUT` from `.env` in positive seconds. The default is 21600 (six hours). Restart the worker to load changes. If an accepted upload cannot be confirmed in time, the publisher marks it failed and keeps the remote ID. Check the remote account before manually resubmitting.
 
 ## Developer handoff
 

@@ -120,7 +120,7 @@ def _handle_name_update(request, org):
     """Handle organization name change.
 
     The name is interpolated into the Subject of every invitation this org
-    sends ("You've been invited to join <name> on Brightbean"), so it is
+    sends ("You've been invited to join <name> on Mento Social"), so it is
     cleaned here rather than trusted: control characters out, whitespace
     collapsed, length bounded.
     """
@@ -293,7 +293,7 @@ def cross_workspace_calendar(request):
     # Workspace colors for legend
     workspace_colors = {}
     for ws in workspaces:
-        workspace_colors[str(ws.id)] = ws.primary_color or "#F97316"
+        workspace_colors[str(ws.id)] = ws.primary_color or "#B0D235"
 
     today = date.today()
 

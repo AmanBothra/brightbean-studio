@@ -694,8 +694,7 @@ class RecurringPostTimezoneTests(TestCase):
     """``generate_recurring_posts`` must preserve the source post's *local*
     wall-clock time across DST boundaries, not drift by the UTC offset.
 
-    The task is not yet wired to run in production, but its time math must be
-    correct for when recurrence generation is enabled.
+    Initial generation and the daily worker use the same time math.
     """
 
     def test_recurrence_preserves_local_time_across_dst(self):

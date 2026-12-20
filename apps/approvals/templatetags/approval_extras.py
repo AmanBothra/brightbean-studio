@@ -9,21 +9,21 @@ register = template.Library()
 # every approval surface (publish tab, composer panel, client portal) renders an
 # identical badge from one source.
 STATUS_META = {
-    "draft": {"label": "Draft", "dot": "#A8A29E", "bg": "#F5F5F4", "fg": "#57534E", "bd": "#E7E5E4"},
-    "pending_review": {"label": "Pending Review", "dot": "#F97316", "bg": "#FFF7ED", "fg": "#C2410C", "bd": "#FED7AA"},
-    "pending_client": {"label": "Pending Client", "dot": "#F97316", "bg": "#FFF7ED", "fg": "#C2410C", "bd": "#FED7AA"},
+    "draft": {"label": "Draft", "dot": "#78816F", "bg": "#EDF1E8", "fg": "#4B5345", "bd": "#DDE4D5"},
+    "pending_review": {"label": "Pending Review", "dot": "#A15C00", "bg": "#FFFBEB", "fg": "#A15C00", "bd": "#FDE68A"},
+    "pending_client": {"label": "Pending Client", "dot": "#A15C00", "bg": "#FFFBEB", "fg": "#A15C00", "bd": "#FDE68A"},
     "approved": {"label": "Approved", "dot": "#14B8A6", "bg": "#F0FDFA", "fg": "#0F766E", "bd": "#99F6E4"},
     "changes_requested": {
         "label": "Changes Requested",
-        "dot": "#F97316",
-        "bg": "#FFF7ED",
-        "fg": "#C2410C",
-        "bd": "#FED7AA",
+        "dot": "#A15C00",
+        "bg": "#FFFBEB",
+        "fg": "#A15C00",
+        "bd": "#FDE68A",
     },
-    "rejected": {"label": "Rejected", "dot": "#EF4444", "bg": "#FEF2F2", "fg": "#B91C1C", "bd": "#FECACA"},
+    "rejected": {"label": "Rejected", "dot": "#B42318", "bg": "#FEF2F2", "fg": "#B42318", "bd": "#FECACA"},
     "scheduled": {"label": "Scheduled", "dot": "#3B82F6", "bg": "#EFF6FF", "fg": "#1D4ED8", "bd": "#BFDBFE"},
     "publishing": {"label": "Publishing", "dot": "#6366F1", "bg": "#EEF2FF", "fg": "#4338CA", "bd": "#C7D2FE"},
-    "published": {"label": "Published", "dot": "#22C55E", "bg": "#F0FDF4", "fg": "#15803D", "bd": "#BBF7D0"},
+    "published": {"label": "Published", "dot": "#18794E", "bg": "#F0FDF4", "fg": "#18794E", "bd": "#BBF7D0"},
     "partially_published": {
         "label": "Partially Published",
         "dot": "#F59E0B",
@@ -31,7 +31,7 @@ STATUS_META = {
         "fg": "#B45309",
         "bd": "#FDE68A",
     },
-    "failed": {"label": "Failed", "dot": "#EF4444", "bg": "#FEF2F2", "fg": "#B91C1C", "bd": "#FECACA"},
+    "failed": {"label": "Failed", "dot": "#B42318", "bg": "#FEF2F2", "fg": "#B42318", "bd": "#FECACA"},
     "on_hold": {"label": "Hold Requested", "dot": "#7C3AED", "bg": "#F5F3FF", "fg": "#6D28D9", "bd": "#DDD6FE"},
 }
 

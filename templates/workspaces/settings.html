@@ -1,5 +1,5 @@
 {% extends "layouts/workspace_settings.html" %}
-{% block title %}Settings - {{ workspace.name }} - Brightbean{% endblock %}
+{% block title %}Settings - {{ workspace.name }} - Mento Social{% endblock %}
 {% block content %}
 <div class="max-w-2xl">
     <h2 class="text-xl font-semibold mb-8" style="color: var(--text-primary);">General</h2>
@@ -175,7 +175,7 @@
             {% if can_delete %}
             <button type="button" @click="showDeleteModal = true"
                     class="btn-danger-soft px-5 py-2 text-sm font-medium rounded-full cursor-pointer whitespace-nowrap shrink-0"
-                    style="background: var(--error-soft, #FEE2E2); color: var(--error-500, #EF4444);">
+                    style="background: var(--error-soft, #FEE2E2); color: var(--error-500, #B42318);">
                 Delete Workspace
             </button>
             {% endif %}
@@ -224,7 +224,7 @@
                             <input type="hidden" name="action" value="delete_workspace">
                             <button type="submit"
                                     class="btn-opacity px-5 py-2 text-sm font-semibold rounded-full cursor-pointer whitespace-nowrap"
-                                    style="background: var(--error-500, #EF4444); color: white;">
+                                    style="background: var(--error-500, #B42318); color: white;">
                                 Yes, delete this workspace
                             </button>
                         </form>

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1440" height="932" viewBox="0 0 1440 932" role="img" aria-labelledby="title desc">
-  <title id="title">BrightBean Studio backend flow</title>
+  <title id="title">Mento Social backend flow</title>
   <desc id="desc">Follow steps one to six from a scoped request through review, PostgreSQL scheduling, worker dispatch and provider confirmation. Separate paths synchronize the inbox, analytics and notifications.</desc>
   <defs>
     <style>
@@ -19,7 +19,7 @@
     <marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6 Z" fill="#586f81"/></marker>
   </defs>
   <rect width="1440" height="932" rx="20" fill="#f4f7f9"/>
-  <text x="48" y="46" class="k">BRIGHTBEAN STUDIO  /  BACKEND</text>
+  <text x="48" y="46" class="k">MENTO SOCIAL  /  BACKEND</text>
   <text x="46" y="99" class="title">From a draft to a published post</text>
   <text x="1392" y="95" text-anchor="end" class="b">One shared post · One delivery record per account</text>
   <g transform="translate(48 135)">

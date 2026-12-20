@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Import from CSV - {{ workspace.name }} - Brightbean{% endblock %}
+{% block title %}Import from CSV - {{ workspace.name }} - Mento Social{% endblock %}
 
 {% block page_header %}
 <div class="flex items-center justify-between mb-6">
@@ -25,7 +25,7 @@
     <!-- Step 1: Upload -->
     <div class="bg-white rounded-xl border border-stone-200 p-6">
         <div class="flex items-center gap-3 mb-4">
-            <div class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white" style="background: var(--primary);">1</div>
+            <div class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-on-primary" style="background: var(--primary);">1</div>
             <h2 class="text-sm font-semibold text-stone-800">Upload CSV File</h2>
         </div>
 
@@ -45,9 +45,9 @@
                  @dragover.prevent="dragging = true"
                  @dragleave="dragging = false"
                  @drop.prevent="dragging = false; $refs.fileInput.files = $event.dataTransfer.files; filename = $event.dataTransfer.files[0]?.name"
-                 :class="dragging && 'border-orange-300 bg-orange-50/30'">
+                 :class="dragging && 'border-brand-300 bg-brand-50/30'">
                 <svg class="w-10 h-10 text-stone-300 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/></svg>
-                <p class="text-sm text-stone-600 mb-1">Drop your CSV file here, or <label for="csv-file" class="font-semibold cursor-pointer" style="color: var(--primary);">browse</label></p>
+                <p class="text-sm text-stone-600 mb-1">Drop your CSV file here, or <label for="csv-file" class="font-semibold cursor-pointer" style="color: var(--primary-text);">browse</label></p>
                 <p class="text-xs text-stone-400">Supports .csv and .tsv files</p>
                 <p class="text-xs text-stone-600 mt-2 font-medium" x-show="filename" x-text="filename" x-cloak></p>
                 <input type="file" name="csv_file" id="csv-file" accept=".csv,.tsv" required class="hidden"

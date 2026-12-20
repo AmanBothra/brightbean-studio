@@ -4,33 +4,44 @@
 @source "../../../templates/**/*.html";
 @source "../../../apps/**/templates/**/*.html";
 
-/* ═══════════════════════════════════════════════════════════════
-   WHITE-LABEL TOKEN ARCHITECTURE
-   Layer 1 → Brand Tokens   (swap these to white-label)
-   Layer 2 → Semantic Tokens (reference brand tokens)
-   Layer 3 → Component Tokens (reference semantic tokens)
-   To rebrand: change ONLY the brand token values below.
-   ═══════════════════════════════════════════════════════════════ */
+/* Expose the same palette to Tailwind utilities and component styles. */
+@theme inline {
+  --color-brand-50: var(--brand-50);
+  --color-brand-100: var(--brand-100);
+  --color-brand-200: var(--brand-200);
+  --color-brand-300: var(--brand-300);
+  --color-brand-400: var(--brand-400);
+  --color-brand-500: var(--brand-500);
+  --color-brand-600: var(--brand-600);
+  --color-brand-700: var(--brand-700);
+  --color-brand-800: var(--brand-800);
+  --color-brand-900: var(--brand-900);
+  --color-on-primary: var(--on-primary);
+  --color-stone-50: var(--neutral-50);
+  --color-stone-100: var(--neutral-100);
+  --color-stone-200: var(--neutral-200);
+  --color-stone-300: var(--neutral-300);
+  --color-stone-400: var(--neutral-400);
+  --color-stone-500: var(--neutral-500);
+  --color-stone-600: var(--neutral-600);
+  --color-stone-700: var(--neutral-700);
+  --color-stone-800: var(--neutral-800);
+  --color-stone-900: var(--neutral-900);
+  --color-stone-950: var(--neutral-950);
+}
 
 :root {
-  /* Brand Tokens - BrightBean Orange */
-  --brand-50:  #FFF7ED;
-  --brand-100: #FFEDD5;
-  --brand-200: #FED7AA;
-  --brand-300: #FDBA74;
-  --brand-400: #FB923C;
-  --brand-500: #F97316;
-  --brand-600: #EA580C;
-  --brand-700: #C2410C;
-  --brand-800: #9A3412;
-  --brand-900: #7C2D12;
-
-  /* Brand Tokens - BrightBean Green (the bean in the logo) — used for
-     selection controls (checkboxes, toggle switches) */
-  --brand-green-100: #EFF2DC;
-  --brand-green-200: #DDE4B9;
-  --brand-green-500: #94A43F;
-  --brand-green-600: #7B8A33;
+  /* Mento Lime is a fill. Links and small icons use a darker shade on light surfaces. */
+  --brand-50:  #F6FAE7;
+  --brand-100: #EBF3C9;
+  --brand-200: #DCECA1;
+  --brand-300: #CDE477;
+  --brand-400: #BFD953;
+  --brand-500: #B0D235;
+  --brand-600: #A3C42D;
+  --brand-700: #4C610E;
+  --brand-800: #374908;
+  --brand-900: #283407;
 
   --brand-font-display: Georgia, 'Times New Roman', serif;
   --brand-font-body: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -41,24 +52,27 @@
   --primary-hover: var(--brand-600);
   --primary-soft:  var(--brand-50);
   --primary-muted: var(--brand-100);
-  --primary-ring:  var(--brand-200);
+  --primary-text:  var(--brand-700);
+  --primary-ring:  var(--brand-700);
+  --on-primary:    var(--neutral-900);
+  --primary-rgb:   176, 210, 53;
 
-  /* Neutrals - warm stone */
-  --neutral-950: #171412;
-  --neutral-900: #1C1917;
-  --neutral-800: #292524;
-  --neutral-700: #44403C;
-  --neutral-600: #57534E;
-  --neutral-500: #78716C;
-  --neutral-400: #A8A29E;
-  --neutral-300: #D6D3D1;
-  --neutral-200: #E7E5E4;
-  --neutral-100: #F5F5F4;
-  --neutral-50:  #FAFAF9;
+  /* Ink, muted text, border and Mist */
+  --neutral-950: #090B08;
+  --neutral-900: #111310;
+  --neutral-800: #242822;
+  --neutral-700: #394034;
+  --neutral-600: #4B5345;
+  --neutral-500: #5D6558;
+  --neutral-400: #78816F;
+  --neutral-300: #BDC7B4;
+  --neutral-200: #DDE4D5;
+  --neutral-100: #EDF1E8;
+  --neutral-50:  #F5F7F2;
 
   /* Surfaces */
   --surface-0: #FFFFFF;
-  --surface-page: rgb(247, 246, 242);
+  --surface-page: var(--neutral-50);
   --surface-1: var(--neutral-50);
   --surface-2: var(--neutral-100);
   --surface-3: var(--neutral-200);
@@ -67,7 +81,7 @@
 
   /* Text */
   --text-primary:   var(--neutral-900);
-  --text-secondary: var(--neutral-600);
+  --text-secondary: var(--neutral-500);
   --text-tertiary:  var(--neutral-500);
   --text-ghost:     var(--neutral-400);
   --text-inverse:   #FFFFFF;
@@ -80,9 +94,9 @@
   --color-illustration-accent: var(--brand-500);
 
   /* Status */
-  --success-500: #22C55E; --success-50: #F0FDF4; --success-700: #15803D;
-  --warning-500: #EAB308; --warning-50: #FEFCE8; --warning-700: #A16207;
-  --error-500:   #EF4444; --error-50:   #FEF2F2; --error-700:   #B91C1C;
+  --success-500: #18794E; --success-50: #F0FDF4; --success-700: var(--success-500);
+  --warning-500: #A15C00; --warning-50: #FEFCE8; --warning-700: var(--warning-500);
+  --error-500:   #B42318; --error-50:   #FEF2F2; --error-700:   var(--error-500);
   --info-500:    #3B82F6; --info-50:    #EFF6FF; --info-700:    #1D4ED8;
 
   /* Accent palette */
@@ -94,12 +108,12 @@
   --accent-emerald: #10B981; --accent-emerald-soft: #ECFDF5;
 
   /* Shadows */
-  --shadow-xs:  0 1px 2px rgba(23,20,18,0.05);
-  --shadow-sm:  0 1px 3px rgba(23,20,18,0.08), 0 1px 2px rgba(23,20,18,0.04);
-  --shadow-md:  0 4px 6px rgba(23,20,18,0.06), 0 2px 4px rgba(23,20,18,0.04);
-  --shadow-lg:  0 10px 15px rgba(23,20,18,0.08), 0 4px 6px rgba(23,20,18,0.04);
-  --shadow-xl:  0 20px 25px rgba(23,20,18,0.08), 0 8px 10px rgba(23,20,18,0.04);
-  --shadow-primary: 0 4px 14px rgba(249,115,22,0.28);
+  --shadow-xs:  0 1px 2px rgba(17,19,16,0.05);
+  --shadow-sm:  0 1px 3px rgba(17,19,16,0.08), 0 1px 2px rgba(17,19,16,0.04);
+  --shadow-md:  0 4px 6px rgba(17,19,16,0.06), 0 2px 4px rgba(17,19,16,0.04);
+  --shadow-lg:  0 10px 15px rgba(17,19,16,0.08), 0 4px 6px rgba(17,19,16,0.04);
+  --shadow-xl:  0 20px 25px rgba(17,19,16,0.08), 0 8px 10px rgba(17,19,16,0.04);
+  --shadow-primary: 0 4px 14px rgba(111,137,20,0.28);
 
   /* Radii */
   --radius-sm:   0.25rem;
@@ -128,17 +142,35 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Auth page background pattern */
 .auth-bg {
-  background-color: var(--surface-1);
-  background-image:
-    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(249,115,22,0.08), transparent),
-    radial-gradient(ellipse 60% 40% at 100% 100%, rgba(20,184,166,0.04), transparent);
+  background-color: var(--surface-page);
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   SIDEBAR - uses CSS variables that Tailwind can't express
-   ═══════════════════════════════════════════════════════════════ */
+/* Keep the supplied square artwork intact and frame its full lockup. */
+.brand-logo {
+  width: min(280px, 100%);
+  aspect-ratio: 14 / 9;
+  margin: 0 auto 1rem;
+}
+.brand-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  mix-blend-mode: multiply;
+}
+
+/* Sidebar */
+.app-sidebar {
+  background: var(--neutral-900);
+}
+.app-sidebar :is(.sidebar-ws-btn, .sidebar-org-expanded > button, .sidebar-org-collapsed > button):hover {
+  background: var(--neutral-800);
+  color: var(--surface-0);
+}
+.app-sidebar :is(.sidebar-nav-item, .sidebar-ws-btn, .sidebar-org-expanded > button, .sidebar-org-collapsed > button):focus-visible {
+  outline: 2px solid var(--surface-0);
+  outline-offset: 1px;
+}
 .sidebar-nav-item {
   display: flex;
   align-items: center;
@@ -147,18 +179,18 @@ body {
   border-radius: var(--radius-md);
   font-size: 0.8125rem;
   font-weight: 500;
-  color: var(--text-secondary);
+  color: var(--neutral-100);
   cursor: pointer;
   transition: all var(--dur-fast) ease;
   text-decoration: none;
 }
 .sidebar-nav-item:hover {
-  background: rgba(0, 0, 0, 0.04);
-  color: var(--text-primary);
+  background: var(--neutral-800);
+  color: var(--surface-0);
 }
 .sidebar-nav-item.active {
-  background: var(--primary-soft);
-  color: var(--brand-700);
+  background: var(--primary);
+  color: var(--on-primary);
   font-weight: 600;
 }
 .sidebar-section-label {
@@ -166,7 +198,7 @@ body {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: var(--text-ghost);
+  color: var(--neutral-300);
   padding: 14px 10px 4px;
 }
 .sidebar-badge {
@@ -175,15 +207,15 @@ body {
   font-weight: 700;
   padding: 1px 6px;
   border-radius: var(--radius-full);
-  background: var(--surface-2);
-  color: var(--text-tertiary);
+  background: var(--neutral-800);
+  color: var(--primary);
 }
 .sidebar-logo-mark {
   width: 30px;
   height: 30px;
   border-radius: var(--radius-md);
   background: var(--primary);
-  color: white;
+  color: var(--on-primary);
   font-size: 13px;
   font-weight: 700;
   display: flex;
@@ -248,7 +280,7 @@ img.sidebar-logo-mark {
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 .btn-danger-soft:hover {
-  background: var(--error-500, #EF4444) !important;
+  background: var(--error-500, #B42318) !important;
   color: white !important;
 }
 
@@ -272,7 +304,7 @@ img.sidebar-logo-mark {
 .btn-primary-lift:hover {
   background: var(--primary-hover) !important;
   transform: translateY(-1px);
-  box-shadow: 0 6px 20px rgba(249,115,22,0.35);
+  box-shadow: 0 6px 20px rgba(111,137,20,0.35);
 }
 
 .card-hover-lift {
@@ -288,7 +320,7 @@ img.sidebar-logo-mark {
   background: var(--surface-1) !important;
 }
 .btn-surface-2:hover {
-  background: var(--surface-2, #F5F5F4) !important;
+  background: var(--surface-2, #EDF1E8) !important;
 }
 
 .btn-error-darker {
@@ -335,14 +367,14 @@ img.sidebar-logo-mark {
   transition: background var(--dur-fast) ease;
 }
 .btn-danger-tint:hover {
-  background: rgba(239,68,68,0.08) !important;
+  background: rgba(180,35,24,0.08) !important;
 }
 
 .btn-primary-tint {
   transition: background var(--dur-fast) ease;
 }
 .btn-primary-tint:hover {
-  background: rgba(var(--primary-rgb, 249, 115, 22), 0.2) !important;
+  background: rgba(var(--primary-rgb), 0.2) !important;
 }
 
 .input-focus {
@@ -398,7 +430,7 @@ img.sidebar-logo-mark {
   border-color: var(--error-500);
 }
 .form-input-styled.is-error:focus {
-  box-shadow: 0 0 0 3px rgba(239,68,68,0.15);
+  box-shadow: 0 0 0 3px rgba(180,35,24,0.15);
 }
 
 /* Primary button */
@@ -417,14 +449,18 @@ img.sidebar-logo-mark {
   transition: all var(--dur-base) var(--ease-out);
   letter-spacing: 0.005em;
   background: var(--primary);
-  color: var(--text-inverse);
+  color: var(--on-primary);
   box-shadow: var(--shadow-primary);
   width: 100%;
 }
 .btn-brand:hover {
   background: var(--primary-hover);
   transform: translateY(-1px);
-  box-shadow: 0 6px 20px rgba(249,115,22,0.35);
+  box-shadow: 0 6px 20px rgba(111,137,20,0.35);
+}
+.btn-brand:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
 }
 .btn-brand:active {
   transform: translateY(0);
@@ -470,7 +506,7 @@ img.sidebar-logo-mark {
   cursor: pointer;
   transition: all var(--dur-fast) ease;
   background: transparent;
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .btn-link:hover {
   background: var(--primary-soft);
@@ -545,7 +581,7 @@ img.sidebar-logo-mark {
 /* Alert boxes */
 .alert-error {
   background: var(--error-50);
-  border: 1px solid rgba(239,68,68,0.2);
+  border: 1px solid rgba(180,35,24,0.2);
   border-radius: var(--radius-lg);
   padding: 0.75rem 1rem;
   color: var(--error-700);
@@ -555,7 +591,7 @@ img.sidebar-logo-mark {
 
 .alert-success {
   background: var(--success-50);
-  border: 1px solid rgba(34,197,94,0.2);
+  border: 1px solid rgba(24,121,78,0.2);
   border-radius: var(--radius-lg);
   padding: 0.75rem 1rem;
   color: var(--success-700);
@@ -683,7 +719,7 @@ span.flatpickr-weekday {
 .flatpickr-day.selected:hover {
   background: var(--primary);
   border-color: var(--primary);
-  color: var(--text-inverse);
+  color: var(--on-primary);
 }
 .flatpickr-day.prevMonthDay,
 .flatpickr-day.nextMonthDay {
@@ -724,16 +760,16 @@ span.flatpickr-weekday {
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   FORM SELECTION CONTROLS — bean-green accents
-   Native checkboxes pick up the brand green via accent-color (the
+   FORM SELECTION CONTROLS
+   Native checkboxes pick up Mento Lime via accent-color (the
    Tailwind forms plugin isn't installed, so text-* utilities don't
    restyle them and browsers fall back to their default blue).
    ═══════════════════════════════════════════════════════════════ */
 .bb-checkbox {
-  accent-color: var(--brand-green-500);
+  accent-color: var(--primary);
 }
 .bb-checkbox:focus-visible {
-  outline: 2px solid var(--brand-green-200);
+  outline: 2px solid var(--primary-ring);
   outline-offset: 1px;
 }
 
@@ -742,7 +778,7 @@ span.flatpickr-weekday {
 .bb-select {
   appearance: none;
   -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2378716C' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%235D6558' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 0.75rem center;
   background-size: 1rem 1rem;
@@ -785,13 +821,14 @@ span.flatpickr-weekday {
   transition: transform 0.15s ease;
 }
 .bb-toggle input:checked + .bb-toggle-track {
-  background: var(--brand-green-500);
+  background: var(--primary);
 }
 .bb-toggle input:checked + .bb-toggle-track::after {
+  background: var(--on-primary);
   transform: translateX(16px);
 }
 .bb-toggle input:focus-visible + .bb-toggle-track {
-  outline: 2px solid var(--brand-green-200);
+  outline: 2px solid var(--primary-ring);
   outline-offset: 1px;
 }
 .bb-toggle input:disabled + .bb-toggle-track {

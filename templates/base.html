@@ -4,12 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}Brightbean{% endblock %}</title>
-    <link rel="icon" href="{% static 'favicon/favicon.ico' %}" sizes="any">
-    <link rel="icon" type="image/svg+xml" href="{% static 'favicon/favicon.svg' %}">
-    <link rel="icon" type="image/png" sizes="96x96" href="{% static 'favicon/favicon-96x96.png' %}">
-    <link rel="apple-touch-icon" sizes="180x180" href="{% static 'favicon/apple-touch-icon.png' %}">
-    <link rel="manifest" href="{% static 'favicon/site.webmanifest' %}" crossorigin="use-credentials">
+    <title>{% block title %}Mento Social{% endblock %}</title>
+    {% include "partials/_favicons.html" %}
     <link rel="stylesheet" href="{% static 'css/dist/styles.css' %}">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css">
     <script nonce="{{ csp_nonce }}">
@@ -123,7 +119,7 @@
             cursor: pointer;
             transition: border-color 150ms, background 150ms;
         }
-        .idea-media-zone.drag-over { border-color: var(--primary); background: rgba(var(--primary-rgb, 249, 115, 22), 0.05); }
+        .idea-media-zone.drag-over { border-color: var(--primary); background: rgba(var(--primary-rgb), 0.05); }
         .idea-media-strip-layout {
             margin-top: 16px;
             display: flex;
@@ -182,7 +178,7 @@
         .idea-selected-tags .idea-tag-chip {
             display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; border-radius: 9999px;
             font-size: 0.6875rem; font-weight: 600;
-            background: var(--primary-soft, #FFF7ED); color: var(--primary, #C2410C); border: 1px solid var(--primary-muted, #FED7AA);
+            background: var(--primary-soft); color: var(--primary-text); border: 1px solid var(--primary-muted);
         }
         .idea-selected-tags .idea-tag-chip button {
             display: flex; align-items: center; justify-content: center;
@@ -206,7 +202,7 @@
     </style>
     {% block extra_head %}{% endblock %}
 </head>
-<body class="text-gray-900 min-h-screen" style="background: var(--surface-page);">
+<body class="text-stone-900 min-h-screen" style="background: var(--surface-page);">
     {% csrf_token %}
     <script nonce="{{ csp_nonce }}">
         document.body.addEventListener('htmx:configRequest', function(event) {
@@ -284,10 +280,10 @@
              class="fixed inset-0 bg-black/30 z-30 lg:hidden"></div>
 
         <!-- Sidebar -->
-        <aside class="flex flex-col flex-shrink-0 sidebar-initial
-                      fixed inset-y-0 left-0 z-40 w-60 bg-white
+        <aside class="app-sidebar flex flex-col flex-shrink-0 sidebar-initial
+                      fixed inset-y-0 left-0 z-40 w-60
                       transition-transform duration-200
-                      lg:relative lg:z-auto lg:translate-x-0 lg:bg-transparent"
+                      lg:relative lg:z-auto lg:translate-x-0"
                :class="[
                    sidebarCollapsed ? 'lg:w-[60px] sidebar-collapsed' : 'lg:w-60',
                    mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
@@ -295,10 +291,16 @@
                x-init="$el.classList.remove('sidebar-initial'); document.documentElement.classList.remove('sidebar-is-collapsed'); $nextTick(() => $el.classList.add('transition-all', 'duration-200'))"
                @click="if (window.innerWidth < 1024 && $event.target.closest('a')) { mobileMenuOpen = false }">
 
-            <!-- Workspace switcher (top of sidebar) -->
-            <div class="relative border-b border-stone-100" x-data="{ wsOpen: false }">
+            {% if request.workspace or sidebar_workspaces %}
+            <div class="flex items-center gap-2 pt-4 pb-1" :class="sidebarCollapsed ? 'justify-center' : 'px-4'">
+                {% include "partials/_sidebar_logo.html" %}
+            </div>
+            {% endif %}
+
+            <!-- Workspace switcher -->
+            <div class="relative border-b border-white/10" x-data="{ wsOpen: false }">
                 <button @click="wsOpen = !wsOpen"
-                        class="sidebar-ws-btn w-full flex items-center gap-2.5 px-4 py-3.5 text-left hover:bg-black/[0.04] transition-colors cursor-pointer rounded-br-lg"
+                        class="sidebar-ws-btn w-full flex items-center gap-2.5 px-4 py-3.5 text-left transition-colors cursor-pointer rounded-br-lg"
                         :class="sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-4'">
                     {% with current_ws=request.workspace %}
                     {% if current_ws %}
@@ -307,20 +309,19 @@
                     {% else %}
                     <div class="sidebar-logo-mark flex-shrink-0">{{ current_ws.name|make_list|first|upper }}</div>
                     {% endif %}
-                    <span class="flex-1 font-bold text-[0.9375rem] tracking-tight text-stone-900 truncate" x-show="!sidebarCollapsed" x-cloak>{{ current_ws.name }}</span>
+                    <span class="flex-1 font-bold text-[0.9375rem] tracking-tight text-white truncate" x-show="!sidebarCollapsed" x-cloak>{{ current_ws.name }}</span>
                     {% elif sidebar_workspaces %}
                     {% if sidebar_workspaces.0.icon %}
                     <img src="{{ sidebar_workspaces.0.icon.url }}" alt="" class="sidebar-logo-mark flex-shrink-0 object-cover">
                     {% else %}
                     <div class="sidebar-logo-mark flex-shrink-0">{{ sidebar_workspaces.0.name|make_list|first|upper }}</div>
                     {% endif %}
-                    <span class="flex-1 font-bold text-[0.9375rem] tracking-tight text-stone-900 truncate" x-show="!sidebarCollapsed" x-cloak>{{ sidebar_workspaces.0.name }}</span>
+                    <span class="flex-1 font-bold text-[0.9375rem] tracking-tight text-white truncate" x-show="!sidebarCollapsed" x-cloak>{{ sidebar_workspaces.0.name }}</span>
                     {% else %}
-                    <div class="sidebar-logo-mark flex-shrink-0">P</div>
-                    <span class="flex-1 font-bold text-[0.9375rem] tracking-tight text-stone-900 truncate" x-show="!sidebarCollapsed" x-cloak>Brightbean</span>
+                    {% include "partials/_sidebar_logo.html" %}
                     {% endif %}
                     {% endwith %}
-                    <svg class="w-4 h-4 text-stone-400 flex-shrink-0 transition-transform" :class="wsOpen && 'rotate-180'" x-show="!sidebarCollapsed" x-cloak fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                    <svg class="w-4 h-4 text-stone-300 flex-shrink-0 transition-transform" :class="wsOpen && 'rotate-180'" x-show="!sidebarCollapsed" x-cloak fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                 </button>
 
                 <!-- Workspace dropdown -->
@@ -338,7 +339,7 @@
                         {% if ws.icon %}
                         <img src="{{ ws.icon.url }}" alt="" class="w-7 h-7 rounded-md object-cover flex-shrink-0">
                         {% else %}
-                        <div class="w-7 h-7 rounded-md flex items-center justify-center text-white text-[11px] font-bold flex-shrink-0"
+                        <div class="w-7 h-7 rounded-md flex items-center justify-center text-on-primary text-[11px] font-bold flex-shrink-0"
                              style="background: var(--primary);">
                             {{ ws.name|make_list|first|upper }}
                         </div>
@@ -400,8 +401,8 @@
                          class="absolute left-0 right-0 top-full mt-2 bg-white rounded-xl shadow-lg ring-1 ring-stone-200 z-50 overflow-hidden py-1.5 px-1.5">
                         <a href="{% url 'composer:compose' workspace_id=request.workspace.id %}"
                            class="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-stone-50 transition-colors">
-                            <div class="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center flex-shrink-0">
-                                <svg class="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+                            <div class="w-10 h-10 rounded-xl bg-brand-50 flex items-center justify-center flex-shrink-0">
+                                <svg class="w-5 h-5 text-brand-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
                             </div>
                             <div>
                                 <div class="text-sm font-semibold text-stone-800">Post</div>
@@ -410,8 +411,8 @@
                         </a>
                         <button type="button" @click="openCreateModal()"
                                 class="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-stone-50 transition-colors cursor-pointer">
-                            <div class="w-10 h-10 rounded-xl bg-green-50 flex items-center justify-center flex-shrink-0">
-                                <svg class="w-5 h-5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
+                            <div class="w-10 h-10 rounded-xl bg-brand-50 flex items-center justify-center flex-shrink-0">
+                                <svg class="w-5 h-5 text-brand-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
                             </div>
                             <div class="text-left">
                                 <div class="text-sm font-semibold text-stone-800">Idea</div>
@@ -458,7 +459,7 @@
                                                         @click="createSelectedGroup = '{{ col.id }}'; createGroupDropdownOpen = false"
                                                         :class="createSelectedGroup === '{{ col.id }}' && 'font-semibold'">
                                                     <span>{{ col.label }}</span>
-                                                    <svg x-show="createSelectedGroup === '{{ col.id }}'" width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5" class="ml-auto" style="color: var(--primary);"><polyline points="20 6 9 17 4 12"/></svg>
+                                                    <svg x-show="createSelectedGroup === '{{ col.id }}'" width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5" class="ml-auto" style="color: var(--primary-text);"><polyline points="20 6 9 17 4 12"/></svg>
                                                 </button>
                                                 {% endfor %}
                                             </div>
@@ -469,7 +470,7 @@
                                             <button type="button" class="idea-pill-btn" @click="createTagDropdownOpen = !createTagDropdownOpen; createGroupDropdownOpen = false; if(createTagDropdownOpen) $nextTick(() => $refs.sidebarCreateTagSearchInput.focus())">
                                                 <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
                                                 <span>Tags</span>
-                                                <span x-show="createSelectedTags.length" class="inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold text-white" style="background: var(--primary);" x-text="createSelectedTags.length"></span>
+                                                <span x-show="createSelectedTags.length" class="inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold text-on-primary" style="background: var(--primary);" x-text="createSelectedTags.length"></span>
                                                 <svg width="12" height="12" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>
                                             </button>
                                             <div x-show="createTagDropdownOpen" x-cloak x-transition class="idea-pill-dropdown">
@@ -482,7 +483,7 @@
                                                 </div>
                                                 <template x-for="tag in filteredCreateTags" :key="tag">
                                                     <label>
-                                                        <input type="checkbox" class="rounded accent-orange-500"
+                                                        <input type="checkbox" class="rounded accent-brand-500"
                                                                :checked="createSelectedTags.includes(tag)"
                                                                @change="toggleCreateTag(tag)">
                                                         <span x-text="tag"></span>
@@ -494,7 +495,7 @@
                                                 <template x-if="createTagSearch.trim() && !filteredCreateTags.includes(createTagSearch.trim())">
                                                     <div class="border-t" style="border-color: var(--border); margin-top: 2px; padding-top: 2px;">
                                                         <button type="button" @click="persistAndToggleCreateTag(createTagSearch.trim())"
-                                                                style="color: var(--primary);">
+                                                                style="color: var(--primary-text);">
                                                             <svg width="12" height="12" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
                                                             Create "<span x-text="createTagSearch.trim()"></span>"
                                                         </button>
@@ -503,7 +504,7 @@
                                                 <div class="border-t border-stone-100 px-1 py-1">
                                                     <button type="button" @click="createTagDropdownOpen = false; showCreateTagModal = true; newTagName = createTagSearch; createTagSearch = ''; $nextTick(() => $refs.sidebarNewTagNameInput.focus())"
                                                             class="flex items-center gap-2 w-full px-2.5 py-1.5 text-sm text-stone-600 hover:bg-stone-50 rounded-md cursor-pointer transition-colors">
-                                                        <svg class="w-3.5 h-3.5 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+                                                        <svg class="w-3.5 h-3.5 text-brand-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
                                                         Create new tag
                                                     </button>
                                                 </div>
@@ -556,7 +557,7 @@
                                             <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                                             <span x-show="!createMediaAssets.length">Drag &amp; drop</span>
                                             <span x-show="createMediaAssets.length">Add another file</span>
-                                            <span>or <strong style="color: var(--primary); cursor: pointer;">select a file</strong></span>
+                                            <span>or <strong style="color: var(--primary-text); cursor: pointer;">select a file</strong></span>
                                         </div>
                                     </div>
                                 </div>
@@ -616,7 +617,7 @@
                             <h3 class="text-base font-semibold text-stone-800 mb-4">Create new tag</h3>
                             <input type="text" x-ref="sidebarNewTagNameInput" x-model="newTagName"
                                    @keydown.enter.prevent="createTagFromModal()"
-                                   class="w-full text-sm px-3 py-2.5 rounded-xl border border-stone-200 outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100 transition-all"
+                                   class="w-full text-sm px-3 py-2.5 rounded-xl border border-stone-200 outline-none focus:border-brand-700 focus:ring-2 focus:ring-brand-700 transition-all"
                                    placeholder="Tag name...">
                             <div class="flex justify-end gap-2 mt-4">
                                 <button type="button" @click="closeCreateTagModal()"
@@ -625,7 +626,7 @@
                                 </button>
                                 <button type="button"
                                         @click="createTagFromModal()"
-                                        class="px-4 py-2 text-sm font-semibold text-white rounded-lg transition-colors"
+                                        class="px-4 py-2 text-sm font-semibold text-on-primary rounded-lg transition-colors"
                                         style="background: var(--primary);"
                                         :class="newTagName.trim() ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'">
                                     Create
@@ -692,7 +693,7 @@
                 <div class="group flex items-center justify-between mt-3.5 sidebar-section-label-wrap">
                     <div class="sidebar-section-label" style="padding-top:0">Channels</div>
                     <a href="{% url 'social_accounts:connect' workspace_id=request.workspace.id %}"
-                       class="opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-stone-400 hover:text-stone-600 transition-all mr-2 sidebar-nav-label"
+                       class="opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-stone-300 hover:text-white transition-all mr-2 sidebar-nav-label"
                        title="Connect a channel">
                         <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                     </a>
@@ -711,7 +712,7 @@
                     </div>
                     {% if channel.platform == "youtube" %}
                     <span class="sidebar-nav-label min-w-0 flex-1" style="line-height:1.35;">
-                        <span class="block text-[11px] font-semibold text-stone-500">YouTube</span>
+                        <span class="block text-[11px] font-semibold text-stone-300">YouTube</span>
                         <span class="block truncate">{{ channel.account_name|default:channel.account_handle }}</span>
                     </span>
                     {% else %}<span class="sidebar-nav-label truncate">{{ channel.account_name|default:channel.account_handle }}</span>{% endif %}
@@ -734,14 +735,14 @@
                         </div>{% endif %}
                     </div>
                     {% if channel.platform == "youtube" %}
-                    <span class="sidebar-nav-label min-w-0 flex-1 text-stone-400" style="line-height:1.35;">
+                    <span class="sidebar-nav-label min-w-0 flex-1 text-stone-300" style="line-height:1.35;">
                         <span class="block text-[11px] font-semibold">YouTube</span>
                         <span class="block truncate">{{ channel.account_name|default:channel.account_handle }}</span>
                     </span>
-                    {% else %}<span class="sidebar-nav-label truncate flex-1 text-stone-400 opacity-60">{{ channel.account_name|default:channel.account_handle }}</span>{% endif %}
+                    {% else %}<span class="sidebar-nav-label truncate flex-1 text-stone-300">{{ channel.account_name|default:channel.account_handle }}</span>{% endif %}
                     <form method="post" action="{% url 'social_accounts:reconnect' workspace_id=request.workspace.id account_id=channel.id %}" class="sidebar-nav-label">
                         {% csrf_token %}
-                        <button type="submit" class="inline-flex items-center px-2 py-0.5 text-[11px] font-semibold text-orange-700 bg-orange-50 rounded-full hover:bg-orange-100 transition-colors cursor-pointer" title="Reconnect {{ channel.account_name|default:channel.account_handle }}">
+                        <button type="submit" class="inline-flex items-center px-2 py-0.5 text-[11px] font-semibold text-brand-700 bg-brand-50 rounded-full hover:bg-brand-100 transition-colors cursor-pointer" title="Reconnect {{ channel.account_name|default:channel.account_handle }}">
                             Reconnect
                         </button>
                     </form>
@@ -755,7 +756,7 @@
                 {% for platform_key, platform_label in sidebar_connectable_platforms|slice:":3" %}
                 <a href="{% url 'social_accounts:connect' workspace_id=request.workspace.id %}" class="sidebar-nav-item">
                     <div class="relative flex-shrink-0">
-                        <div class="w-4 h-4 flex items-center justify-center rounded-lg bg-stone-100">
+                        <div class="w-4 h-4 flex items-center justify-center rounded-lg bg-stone-100 text-stone-900">
                             {% if platform_key == 'youtube' %}
                             {# Same generic video glyph as the connect page: no YouTube logo at this size (policy III.F.2.a). #}
                             <svg class="w-3.5 h-3.5 text-stone-700" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M15.75 10.5l4.72-4.72a.75.75 0 011.28.53v11.38a.75.75 0 01-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 002.25-2.25v-9a2.25 2.25 0 00-2.25-2.25h-9A2.25 2.25 0 002.25 7.5v9a2.25 2.25 0 002.25 2.25z"/></svg>
@@ -763,15 +764,15 @@
                             {% include "partials/_platform_icon.html" with platform=platform_key size="sm" %}
                             {% endif %}
                         </div>
-                        <div class="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full bg-orange-500 flex items-center justify-center ring-1 ring-white">
-                            <svg viewBox="0 0 24 24" fill="none" width="6" height="6" stroke="white" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12H19M12 5V19"/></svg>
+                        <div class="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full bg-brand-500 flex items-center justify-center ring-1 ring-white">
+                            <svg viewBox="0 0 24 24" fill="none" width="6" height="6" stroke="var(--on-primary)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12H19M12 5V19"/></svg>
                         </div>
                     </div>
                     <span class="sidebar-nav-label">{{ platform_label }}</span>
                 </a>
                 {% endfor %}
                 <a href="{% url 'social_accounts:connect' workspace_id=request.workspace.id %}" class="sidebar-nav-item">
-                    <div class="w-4 h-4 flex items-center justify-center flex-shrink-0 rounded-lg bg-stone-100">
+                    <div class="w-4 h-4 flex items-center justify-center flex-shrink-0 rounded-lg bg-stone-100 text-stone-900">
                         <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                     </div>
                     <span class="sidebar-nav-label">More channels</span>
@@ -787,12 +788,12 @@
             {% endif %}
 
             <!-- Organization footer -->
-            <div class="sidebar-org-footer border-t border-stone-100 relative px-3 py-3" x-data="{ orgMenuOpen: false }"
+            <div class="sidebar-org-footer border-t border-white/10 relative px-3 py-3" x-data="{ orgMenuOpen: false }"
                  :class="sidebarCollapsed ? 'px-2 py-2' : 'px-3 py-3'">
                 <!-- Expanded: single row with org button + collapse toggle -->
                 <div class="sidebar-org-expanded flex items-center gap-1" x-show="!sidebarCollapsed">
                     <button @click="orgMenuOpen = !orgMenuOpen"
-                            class="flex-1 flex items-center gap-2 px-1 py-1 rounded-lg hover:bg-black/[0.04] transition-colors cursor-pointer min-w-0">
+                            class="flex-1 flex items-center gap-2 px-1 py-1 rounded-lg transition-colors cursor-pointer min-w-0">
                         {% if user.avatar %}
                         <img src="{{ user.avatar.url }}" alt="" class="w-8 h-8 rounded-full object-cover flex-shrink-0">
                         {% else %}
@@ -801,12 +802,12 @@
                         </div>
                         {% endif %}
                         <div class="flex-1 min-w-0 text-left">
-                            <p class="text-sm font-semibold text-stone-800 truncate">{{ request.org.name|default:"My Organization" }}</p>
-                            <p class="text-[11px] text-stone-400 truncate">{% if user.name %}{{ user.name }}{% else %}{{ user.email }}{% endif %}</p>
+                            <p class="text-sm font-semibold text-white truncate">{{ request.org.name|default:"My Organization" }}</p>
+                            <p class="text-[11px] text-stone-300 truncate">{% if user.name %}{{ user.name }}{% else %}{{ user.email }}{% endif %}</p>
                         </div>
                     </button>
                     <button @click="sidebarCollapsed = true"
-                            class="hidden lg:flex w-7 h-7 items-center justify-center rounded-md text-stone-400 hover:text-stone-600 hover:bg-stone-100 transition-colors cursor-pointer flex-shrink-0"
+                            class="hidden lg:flex w-7 h-7 items-center justify-center rounded-md text-stone-300 hover:text-white transition-colors cursor-pointer flex-shrink-0"
                             title="Collapse sidebar">
                         <svg viewBox="0 0 24 24" fill="none" width="16" height="16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3V21M16 15L13 12L16 9M5 3H19C20.1046 3 21 3.89543 21 5V19C21 20.1046 20.1046 21 19 21H5C3.89543 21 3 20.1046 3 19V5C3 3.89543 3.89543 3 5 3Z"/></svg>
                     </button>
@@ -814,7 +815,7 @@
                 <!-- Collapsed: stacked vertically -->
                 <div class="sidebar-org-collapsed flex flex-col items-center gap-2" x-show="sidebarCollapsed" x-cloak style="display:none">
                     <button @click="sidebarCollapsed = false"
-                            class="w-7 h-7 flex items-center justify-center rounded-md text-stone-400 hover:text-stone-600 hover:bg-stone-100 transition-colors cursor-pointer"
+                            class="w-7 h-7 flex items-center justify-center rounded-md text-stone-300 hover:text-white transition-colors cursor-pointer"
                             title="Expand sidebar">
                         <svg viewBox="0 0 24 24" fill="none" width="16" height="16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="scale-x-[-1]"><path d="M9 3V21M16 15L13 12L16 9M5 3H19C20.1046 3 21 3.89543 21 5V19C21 20.1046 20.1046 21 19 21H5C3.89543 21 3 20.1046 3 19V5C3 3.89543 3.89543 3 5 3Z"/></svg>
                     </button>
@@ -893,12 +894,12 @@
                     {% if current_ws.icon %}
                     <img src="{{ current_ws.icon.url }}" alt="" class="w-7 h-7 rounded-md object-cover">
                     {% else %}
-                    <div class="w-7 h-7 rounded-md flex items-center justify-center text-white text-[11px] font-bold" style="background: var(--primary);">{{ current_ws.name|make_list|first|upper }}</div>
+                    <div class="w-7 h-7 rounded-md flex items-center justify-center text-on-primary text-[11px] font-bold" style="background: var(--primary);">{{ current_ws.name|make_list|first|upper }}</div>
                     {% endif %}
                     <span class="text-sm font-semibold text-stone-800 truncate max-w-[160px]">{{ current_ws.name }}</span>
                     {% else %}
-                    <div class="w-7 h-7 rounded-md flex items-center justify-center text-white text-[11px] font-bold" style="background: var(--primary);">P</div>
-                    <span class="text-sm font-semibold text-stone-800">Brightbean</span>
+                    <img src="{% static 'img/mento-social-mark.svg' %}" width="32" height="32" alt="">
+                    <span class="text-sm font-semibold text-stone-800">Mento Social</span>
                     {% endif %}
                     {% endwith %}
                 </div>
@@ -1004,7 +1005,7 @@
                 data = JSON.parse(canvas.dataset.series || '[]');
                 labels = JSON.parse(canvas.dataset.labels || '[]');
             } catch (e) { return; }
-            var color = '#F97316';
+            var color = getComputedStyle(canvas).getPropertyValue('--brand-500').trim();
             if (window._bbHeroChart) { window._bbHeroChart.destroy(); }
             var ctx = canvas.getContext('2d');
             var gradient = ctx.createLinearGradient(0, 0, 0, 260);
@@ -1043,8 +1044,8 @@
                         tooltip: { mode: 'index', intersect: false },
                     },
                     scales: {
-                        x: { grid: { display: false }, ticks: { maxTicksLimit: 6, color: '#78716C' } },
-                        y: { beginAtZero: true, grid: { color: '#F5F5F4' }, ticks: { color: '#78716C' } },
+                        x: { grid: { display: false }, ticks: { maxTicksLimit: 6, color: '#5D6558' } },
+                        y: { beginAtZero: true, grid: { color: '#EDF1E8' }, ticks: { color: '#5D6558' } },
                     },
                 },
             });

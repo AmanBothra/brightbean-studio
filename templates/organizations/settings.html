@@ -1,5 +1,5 @@
 {% extends "layouts/settings.html" %}
-{% block title %}General - Settings - Brightbean{% endblock %}
+{% block title %}General - Settings - Mento Social{% endblock %}
 {% block content %}
 <div class="max-w-2xl">
     <h2 class="text-xl font-semibold mb-8" style="color: var(--text-primary);">General</h2>
@@ -28,10 +28,41 @@
         {% csrf_token %}
         <input type="hidden" name="action" value="update_timezone">
         <div class="flex items-end gap-4">
-            <div class="flex-1">
-                <label for="timezone" class="block text-sm font-semibold mb-1" style="color: var(--text-primary);">Default Timezone</label>
+            <div class="flex-1 min-w-0"
+                 x-data="{
+                     open: false,
+                     search: '',
+                     selected: '{{ organization.default_timezone|escapejs }}',
+                     options: [],
+                     get filteredOptions() {
+                         const query = this.search.trim().toLowerCase();
+                         return this.options.filter(tz => tz.toLowerCase().includes(query));
+                     },
+                     openMenu() {
+                         if (this.open) { this.open = false; return; }
+                         this.search = '';
+                         this.open = true;
+                         this.$nextTick(() => this.$refs.search.focus());
+                     },
+                     choose(tz) {
+                         this.selected = tz;
+                         this.open = false;
+                         this.$refs.trigger.focus();
+                     },
+                     moveFocus(direction) {
+                         const buttons = Array.from(this.$refs.list.querySelectorAll('button'));
+                         const index = buttons.indexOf(document.activeElement) + direction;
+                         if (index < 0) this.$refs.search.focus();
+                         else buttons[index]?.focus();
+                     }
+                 }"
+                 x-init="$nextTick(() => options = [...new Set(Array.from($refs.native.options, option => option.value))])"
+                 @click.outside="open = false"
+                 @focusout="if (!$el.contains($event.relatedTarget)) open = false"
+                 @keydown.escape.stop.prevent="if (open) { open = false; $refs.trigger.focus(); }">
+                <label id="timezone-label" for="timezone" :for="'timezone-trigger'" class="block text-sm font-semibold mb-1" style="color: var(--text-primary);">Default Timezone</label>
                 <p class="text-xs mb-2" style="color: var(--text-tertiary);">Used as the fallback for workspaces that don't set their own.</p>
-                <select id="timezone" name="timezone"
+                <select id="timezone" name="timezone" x-ref="native" x-model="selected" x-show="false"
                         class="input-focus w-full px-3 py-2 text-sm rounded-lg outline-none transition-colors"
                         style="border: 1px solid var(--border); color: var(--text-primary); background: var(--surface-0);">
                     <optgroup label="Common">
@@ -45,6 +76,42 @@
                         {% endfor %}
                     </optgroup>
                 </select>
+                <div class="relative" x-cloak>
+                    <button id="timezone-trigger" type="button" x-ref="trigger"
+                            @click="openMenu()" @keydown.arrow-down.prevent="if (!open) openMenu()"
+                            :aria-expanded="open" aria-controls="timezone-list" aria-haspopup="listbox"
+                            aria-labelledby="timezone-label timezone-value"
+                            class="input-focus w-full px-3 py-2 text-sm rounded-lg outline-none transition-colors flex items-center justify-between gap-2 text-left cursor-pointer"
+                            style="border: 1px solid var(--border); color: var(--text-primary); background: var(--surface-0);">
+                        <span id="timezone-value" class="truncate" x-text="selected">{{ organization.default_timezone }}</span>
+                        <svg class="w-4 h-4 shrink-0 transition-transform" :class="open && 'rotate-180'" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                    </button>
+                    <div x-show="open" x-cloak class="absolute z-50 top-full mt-1 left-0 w-full rounded-lg shadow-lg overflow-hidden"
+                         style="border: 1px solid var(--border); background: var(--surface-0);">
+                        <div class="p-2" style="border-bottom: 1px solid var(--border);">
+                            <input type="search" x-ref="search" x-model="search" autocomplete="off"
+                                   aria-label="Search timezones" placeholder="Search timezones…"
+                                   @keydown.arrow-down.prevent="$refs.list.querySelector('button')?.focus()"
+                                   @keydown.enter.prevent="if (filteredOptions.length) choose(filteredOptions[0])"
+                                   class="input-focus w-full px-3 py-2 text-sm rounded-md outline-none"
+                                   style="border: 1px solid var(--border); color: var(--text-primary); background: var(--surface-0);">
+                        </div>
+                        <div id="timezone-list" x-ref="list" role="listbox" aria-labelledby="timezone-label"
+                             @keydown.arrow-down.prevent="moveFocus(1)" @keydown.arrow-up.prevent="moveFocus(-1)"
+                             class="overflow-y-auto py-1" style="max-height: min(15rem, 40vh);">
+                            <template x-for="tz in filteredOptions" :key="tz">
+                                <button type="button" role="option" tabindex="-1" :aria-selected="selected === tz"
+                                        @click="choose(tz)"
+                                        class="btn-surface-neutral-50 w-full px-3 py-2 text-sm text-left flex items-center justify-between gap-2 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2"
+                                        :class="selected === tz && 'font-semibold'" style="color: var(--text-primary);">
+                                    <span class="truncate" x-text="tz"></span>
+                                    <svg x-show="selected === tz" class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6"/></svg>
+                                </button>
+                            </template>
+                            <p x-show="!filteredOptions.length" role="status" class="px-3 py-4 text-center text-sm" style="color: var(--text-tertiary);">No timezones found.</p>
+                        </div>
+                    </div>
+                </div>
             </div>
             <button type="submit"
                     class="btn-neutral px-5 py-2 text-sm font-medium rounded-full cursor-pointer whitespace-nowrap"
@@ -62,10 +129,10 @@
     <!-- Pending deletion state -->
     <div x-data="{ showImmediateDeleteModal: false }"
          class="rounded-lg p-4 mb-4"
-         style="background: var(--error-soft, #FEE2E2); border: 1px solid var(--error-500, #EF4444);">
+         style="background: var(--error-soft, #FEE2E2); border: 1px solid var(--error-500, #B42318);">
         <div class="flex items-start justify-between gap-4">
             <div>
-                <h3 class="text-sm font-semibold mb-1" style="color: var(--error-500, #EF4444);">Deletion scheduled</h3>
+                <h3 class="text-sm font-semibold mb-1" style="color: var(--error-500, #B42318);">Deletion scheduled</h3>
                 <p class="text-sm" style="color: var(--text-secondary);">
                     This organization is scheduled for deletion on <strong>{{ organization.deletion_scheduled_for|date:"F j, Y" }}</strong>.
                     All workspaces, posts, social accounts, media, and team data will be permanently removed after this date.
@@ -84,7 +151,7 @@
                 </form>
                 <button type="button" @click="showImmediateDeleteModal = true"
                         class="btn-opacity px-5 py-2 text-sm font-medium rounded-full cursor-pointer whitespace-nowrap"
-                        style="background: var(--error-500, #EF4444); color: white;">
+                        style="background: var(--error-500, #B42318); color: white;">
                     Delete Now
                 </button>
             </div>
@@ -139,7 +206,7 @@
                             <input type="hidden" name="action" value="delete_organization_now">
                             <button type="submit"
                                     class="btn-opacity px-5 py-2 text-sm font-semibold rounded-full cursor-pointer whitespace-nowrap"
-                                    style="background: var(--error-500, #EF4444); color: white;">
+                                    style="background: var(--error-500, #B42318); color: white;">
                                 Yes, delete permanently
                             </button>
                         </form>
@@ -161,7 +228,7 @@
 
             <button type="button" @click="showDeleteModal = true"
                     class="btn-danger-soft px-5 py-2 text-sm font-medium rounded-full cursor-pointer whitespace-nowrap shrink-0"
-                    style="background: var(--error-soft, #FEE2E2); color: var(--error-500, #EF4444);">
+                    style="background: var(--error-soft, #FEE2E2); color: var(--error-500, #B42318);">
                 Delete Organization
             </button>
         </div>
@@ -215,7 +282,7 @@
                             <input type="hidden" name="action" value="delete_organization">
                             <button type="submit"
                                     class="btn-opacity px-5 py-2 text-sm font-semibold rounded-full cursor-pointer whitespace-nowrap"
-                                    style="background: var(--error-500, #EF4444); color: white;">
+                                    style="background: var(--error-500, #B42318); color: white;">
                                 Yes, delete this organization
                             </button>
                         </form>

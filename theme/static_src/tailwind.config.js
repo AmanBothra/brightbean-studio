@@ -12,9 +12,9 @@ module.exports = {
       colors: {
         // White-label overridable via CSS custom properties
         brand: {
-          primary: 'var(--brand-primary, #4f46e5)',
-          'primary-hover': 'var(--brand-primary-hover, #4338ca)',
-          secondary: 'var(--brand-secondary, #7c3aed)',
+          primary: 'var(--primary, #B0D235)',
+          'primary-hover': 'var(--primary-hover, #A3C42D)',
+          secondary: 'var(--text-primary, #111310)',
         },
       },
     },

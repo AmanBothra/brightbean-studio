@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://github.com/brightbeanxyz/brightbean-studio">
-    <img src=".github/assets/brightbean-studio-logo.webp" alt="BrightBean Studio" width="280">
+    <img src="static/img/mento-social.png" alt="Mento Social" width="280">
   </a>
 </p>
 
@@ -21,9 +21,9 @@
 
 ---
 
-## About BrightBean Studio
+## About Mento Social
 
-BrightBean Studio is an open-source, self-hostable social media management platform built for creators, agencies and SMBs. It does what Sendible, SocialPilot, or ContentStudio do, but free and without per-seat, per-channel, or per-workspace limits. Plan, compose, schedule, approve, publish, and monitor content across Facebook, Instagram, LinkedIn, TikTok, YouTube, Pinterest, Threads, Bluesky, Google Business Profile, Mastodon, and DEV.to from a single multi-workspace dashboard.
+Mento Social is an open-source, self-hostable social media management platform built for creators, agencies and SMBs. It does what Sendible, SocialPilot, or ContentStudio do, but free and without per-seat, per-channel, or per-workspace limits. Plan, compose, schedule, approve, publish, and monitor content across Facebook, Instagram, LinkedIn, TikTok, YouTube, Pinterest, Threads, Bluesky, Google Business Profile, Mastodon, and DEV.to from a single multi-workspace dashboard.
 
 It's for people managing many client accounts under one roof who'd rather own their social stack than pay $100–300/month to a SaaS vendor. Every feature is available to every user. No paid tier, no feature gate, no upsell.
 
@@ -35,7 +35,7 @@ A free hosted version is available at [brightbean.xyz/studio](https://brightbean
 |---|---|
 | **Multi-workspace & teams** | Unlimited orgs → workspaces → members. Granular RBAC with custom roles, invitations, and a separate Client role for external collaborators. |
 | **Content composer** | Rich editor with per-platform caption/media overrides, version history, reusable templates, content categories & tags, a Kanban idea board. |
-| **Calendar & scheduling** | Visual calendar with recurring weekly posting slots per account and named queues that auto-assign posts to the next available slot. |
+| **Calendar & scheduling** | Repeat posts daily, weekly or monthly, manage individual dates, or use weekly account slots and named queues. |
 | **Publishing engine** | Direct first-party API integrations (no aggregator), automatic retries, per-account rate-limit tracking, and a 90-day publish audit log. |
 | **Approval workflows** | Configurable stages (none / optional / internal / internal + client), threaded internal & external comments, reminders, and a full audit trail. |
 | **Unified social inbox** | Comments, mentions, DMs, and reviews from every connected platform in one place, with sentiment analysis, assignments, threaded replies, and historical backfill. |
@@ -138,7 +138,7 @@ example uses invite-only registration. Development email appears in the console.
 In separate terminals, activate `.venv` and run `python manage.py runserver`
 and `python manage.py run_studio_worker`. The worker handles publishing, inbox
 sync, analytics and media jobs. Use `make tailwind` while editing templates.
-Visit [Studio](http://localhost:8000/) or [Admin](http://localhost:8000/admin/).
+Visit [Mento Social](http://localhost:8000/) or [Admin](http://localhost:8000/admin/).
 The [health endpoint](http://localhost:8000/health/) checks the web process only.
 
 ### Storage and integrations
@@ -157,6 +157,16 @@ The [health endpoint](http://localhost:8000/health/) checks the web process only
   Keep debug mode on loopback. Use a private staging deployment for integration tests.
 - Optional settings in [.env.example](.env.example) cover Google login, SMTP,
   Redis, Sentry, Unsplash, webhooks and hosted Intelligence.
+
+### Schedule a recurring post
+
+1. With direct publishing permission, select your accounts in Composer and open **Set Date and Time**. Choose the first date and time in the workspace timezone.
+2. Turn on **Make recurring**, select the interval and optionally set an inclusive end date. Click **Set Schedule**, then **Schedule Post**.
+3. Open the original or a copy and choose **View all recurrences**. Edit an individual post, skip a date, change the schedule, or stop and resume the series.
+
+The first save creates repeats up to 90 days ahead. Keep `make worker` running to extend this window daily. Workspaces requiring approval get draft copies for review. Stopping a series returns future scheduled copies to drafts. Resuming restores untouched copies and keeps skipped dates out.
+
+For uploads awaiting confirmation, set `PUBLISHER_UNCONFIRMED_TIMEOUT` in `.env` to a positive number of seconds (default `21600`, six hours). Restart the worker after changing it. If confirmation times out, check the social account before retrying.
 
 ## Running Tests
 
@@ -492,7 +502,7 @@ The Instagram (Direct) connector uses the **Instagram API with Instagram Login**
 
 ### LinkedIn
 
-Brightbean Studio supports two LinkedIn paths. Pick whichever your LinkedIn dev app can obtain - or both, on separate apps.
+Mento Social supports two LinkedIn paths. Pick whichever your LinkedIn dev app can obtain - or both, on separate apps.
 
 **Path A - Personal-only (any individual developer can do this):**
 
@@ -533,7 +543,7 @@ Brightbean Studio supports two LinkedIn paths. Pick whichever your LinkedIn dev 
    PLATFORM_LINKEDIN_COMPANY_CLIENT_SECRET=your-client-secret
    ```
 
-If you set only the Path B (Company) credentials, Brightbean Studio automatically reuses them for personal connections too - refresh tokens (365-day) and inbox both work. You only need Path A vars if you have a separate Personal-only app.
+If you set only the Path B (Company) credentials, Mento Social automatically reuses them for personal connections too - refresh tokens (365-day) and inbox both work. You only need Path A vars if you have a separate Personal-only app.
 
 > **Note:** "Sign In with LinkedIn using OpenID Connect" / "Share on LinkedIn" and "Community Management API" are **mutually exclusive** on a single LinkedIn app. You need separate apps for Path A and Path B.
 
@@ -632,19 +642,19 @@ No developer app registration needed. Users connect by entering their Bluesky ha
 
 1. Log in to [Bluesky](https://bsky.app/)
 2. Go to **Settings → Privacy and Security → App Passwords**
-3. Create a new app password and use it when connecting your account in Brightbean Studio
+3. Create a new app password and use it when connecting your account in Mento Social
 
 ### Mastodon
 
-No developer app registration needed. Brightbean Studio automatically registers an OAuth application on each Mastodon instance when a user connects their account. Users just need to enter their instance URL (e.g., `mastodon.social`).
+No developer app registration needed. Mento Social automatically registers an OAuth application on each Mastodon instance when a user connects their account. Users just need to enter their instance URL (e.g., `mastodon.social`).
 
 ### DEV.to
 
 No developer app registration needed. Users connect by entering a personal **API key**:
 
 1. Log in to [DEV.to](https://dev.to/) and open **[Settings → Extensions](https://dev.to/settings/extensions)**
-2. Under **DEV Community API Keys**, enter a description (e.g. `Brightbean`) and click **Generate API Key**
-3. Copy the generated key and paste it when connecting your account in Brightbean Studio
+2. Under **DEV Community API Keys**, enter a description (e.g. `Mento Social`) and click **Generate API Key**
+3. Copy the generated key and paste it when connecting your account in Mento Social
 
 Posts publish as DEV.to articles (title + Markdown body). The key can be revoked at any time from the same settings page.
 
@@ -681,7 +691,7 @@ It reports the token's granted scopes (a missing `pages_manage_engagement` is wh
 
 ## API & MCP for Agents
 
-BrightBean Studio ships a REST API and an MCP (Model Context Protocol) server so agents and scripts can read analytics, manage media, and create or schedule posts. Both share the same authentication, permission model, rate limits, and audit log. Pick whichever protocol fits your client.
+Mento Social ships a REST API and an MCP (Model Context Protocol) server so agents and scripts can read analytics, manage media, and create or schedule posts. Both share the same authentication, permission model, rate limits, and audit log. Pick whichever protocol fits your client.
 
 **Base URL:** `{APP_URL}/api/v1/` (e.g. `https://your-studio.example.com/api/v1/`)
 
@@ -768,7 +778,7 @@ The MCP server lives at `POST {APP_URL}/api/v1/mcp` and speaks JSON-RPC 2.0 over
 
 The server is at `{APP_URL}/api/v1/mcp` and supports two authentication modes — pick whichever your client uses.
 
-**Claude Desktop (and other native OAuth connectors).** In Claude Desktop open **Settings → Connectors → Add custom connector**, name it, and enter the server URL `{APP_URL}/api/v1/mcp`. Claude registers itself (Dynamic Client Registration) and opens a browser to log in to BrightBean Studio and approve access — **no API key required**. Any Studio user can connect; the connection acts with **their own** workspace permissions (read-only roles get the read tools, while posting/scheduling/uploading require the matching permission), operating on their last-active workspace. Requires Studio to be served over a public **https** URL.
+**Claude Desktop (and other native OAuth connectors).** In Claude Desktop open **Settings → Connectors → Add custom connector**, name it, and enter the server URL `{APP_URL}/api/v1/mcp`. Claude registers itself (Dynamic Client Registration) and opens a browser to log in to Mento Social and approve access — **no API key required**. Any Studio user can connect; the connection acts with **their own** workspace permissions (read-only roles get the read tools, while posting/scheduling/uploading require the matching permission), operating on their last-active workspace. Requires Studio to be served over a public **https** URL.
 
 **Claude Code, Cursor, custom agents (static API key).** Point the client at the same URL and send an API key as a Bearer token (`Authorization: Bearer bb_studio_...`). For Claude Code:
 
@@ -779,7 +789,7 @@ claude mcp add --transport http brightbean {APP_URL}/api/v1/mcp \
 
 ### Pre-built agent skill
 
-Don't want to wire up your own client? The companion [brightbean-studio-agent](https://github.com/brightbeanxyz/brightbean-studio-agent) repository hosts a holistic agent skill that drives BrightBean Studio end-to-end through the REST API and MCP tools documented above.
+Don't want to wire up your own client? The companion [brightbean-studio-agent](https://github.com/brightbeanxyz/brightbean-studio-agent) repository hosts a holistic agent skill that drives Mento Social end-to-end through the REST API and MCP tools documented above.
 
 ---
 

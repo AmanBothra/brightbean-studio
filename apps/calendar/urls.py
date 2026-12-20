@@ -7,6 +7,7 @@ app_name = "calendar"
 urlpatterns = [
     # Main calendar view
     path("", views.calendar_view, name="calendar"),
+    path("recurring/<uuid:rule_id>/", views.recurring_series, name="recurring_series"),
     # Drag-and-drop reschedule
     path("reschedule/", views.reschedule_post, name="reschedule"),
     # Bulk selection actions (floating bar): draft / delete / publish

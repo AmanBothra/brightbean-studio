@@ -60,7 +60,7 @@
                                       style="flex-shrink: 0; font-size: 0.625rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-tertiary); background: var(--surface-2); border-radius: var(--radius-full); padding: 2px 7px;">No data</span>
                             {% endif %}
                             {% if acc.id == active_account.id %}
-                                <svg width="16" height="16" fill="none" stroke="var(--primary)" viewBox="0 0 24 24" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+                                <svg width="16" height="16" fill="none" stroke="var(--primary-text)" viewBox="0 0 24 24" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
                             {% endif %}
                         </a>
                     {% endfor %}
@@ -82,7 +82,7 @@
                         {% if active_account.platform == "youtube" %}New subscribers{% else %}New followers{% endif %}
                     </div>
                     <div style="display: flex; align-items: center; gap: 7px;">
-                        <span class="a-mono" style="font-size: 0.9375rem; font-weight: 700; color: var(--text-primary);"{% if follower_growth.estimated %} title="Calculated by BrightBean from the change in follower totals"{% endif %}>+{{ follower_growth.value|floatformat:0 }}</span>
+                        <span class="a-mono" style="font-size: 0.9375rem; font-weight: 700; color: var(--text-primary);"{% if follower_growth.estimated %} title="Calculated by Mento Social from the change in follower totals"{% endif %}>+{{ follower_growth.value|floatformat:0 }}</span>
                         {% if follower_growth.comparison_available %}{% include "analytics/_delta_chip.html" with delta=follower_growth.delta %}{% endif %}
                     </div>
                 </div>
