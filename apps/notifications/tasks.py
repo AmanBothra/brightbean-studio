@@ -22,12 +22,19 @@ NOTIFICATION_BATCH_INTERVAL_SECONDS = 60
 
 
 @background(schedule=0)
+def deliver_notification(delivery_id: str):
+    """Deliver one unbatched email or webhook from its committed database row."""
+    from .engine import dispatch_delivery
+
+    dispatch_delivery(delivery_id)
+
+
+@background(schedule=0)
 def retry_failed_deliveries():
     """Retry pending notification deliveries that are past their backoff window.
 
-    Registered on a 1-minute repeating schedule. ``notify()`` dispatches the
-    first attempt inline; transient email/webhook failures leave the delivery
-    PENDING with a ``next_retry_at`` that only this sweep acts on.
+    Registered on a 1-minute repeating schedule. Transient failures and
+    interrupted sends leave a deadline for this sweep to pick up.
     """
     from .engine import retry_failed_deliveries as _retry
 

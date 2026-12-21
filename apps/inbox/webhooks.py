@@ -17,7 +17,7 @@ from apps.credentials.models import resolve_app_secret, resolve_app_secrets
 from apps.social_accounts.models import SocialAccount
 from providers.meta_messaging import META_DM_PLATFORMS, message_timestamp, normalize_attachments
 
-from .conversations import inherit_dm_assignee, inherit_outbound_status
+from .conversations import canonical_dm_message_id, inherit_dm_assignee, inherit_outbound_status
 from .models import InboxMessage
 from .sentiment import analyze_sentiment
 
@@ -64,7 +64,7 @@ def _verify_meta_signature(body: bytes, signature_header: str, app_secret: str) 
     return hmac.compare_digest(expected, signature_header)
 
 
-def _meta_receive(request, platforms: list[str]):
+def _meta_receive(request, platforms: list[str], *, instagram_login_mode=None):
     """Validate the HMAC signature and dispatch incoming Meta webhook events.
 
     A delivery is signed by exactly one Meta app. We accept the request only if
@@ -74,7 +74,7 @@ def _meta_receive(request, platforms: list[str]):
     into another org's accounts.
     """
     signature = request.headers.get("X-Hub-Signature-256", "")
-    candidate_secrets = resolve_app_secrets(*platforms)
+    candidate_secrets = resolve_app_secrets(*platforms, instagram_login_mode=instagram_login_mode)
     valid_secrets = {secret for secret in candidate_secrets if _verify_meta_signature(request.body, signature, secret)}
     if not valid_secrets:
         logger.warning("Meta webhook: signature did not match any configured app secret.")
@@ -86,11 +86,11 @@ def _meta_receive(request, platforms: list[str]):
         logger.warning("Invalid JSON in Meta webhook payload.")
         return HttpResponse("Bad request", status=400)
 
-    _process_meta_events(payload, platforms, valid_secrets)
+    _process_meta_events(payload, platforms, valid_secrets, instagram_login_mode=instagram_login_mode)
     return HttpResponse("OK", status=200)
 
 
-def _process_meta_events(payload: dict, platforms: list[str], valid_secrets: set[str]):
+def _process_meta_events(payload: dict, platforms: list[str], valid_secrets: set[str], *, instagram_login_mode=None):
     """Process Meta (Facebook/Instagram) webhook events into InboxMessages.
 
     An event is processed only for SocialAccounts whose platform is in
@@ -110,7 +110,16 @@ def _process_meta_events(payload: dict, platforms: list[str], valid_secrets: set
         ).select_related("workspace__organization")
 
         for account in accounts:
-            account_secret = resolve_app_secret(account.platform, account.workspace.organization_id)
+            if account.platform == "instagram_login":
+                if instagram_login_mode and account.instagram_login_mode != instagram_login_mode:
+                    continue
+                account_secret = resolve_app_secret(
+                    account.platform,
+                    account.workspace.organization_id,
+                    instagram_login_mode=account.instagram_login_mode,
+                )
+            else:
+                account_secret = resolve_app_secret(account.platform, account.workspace.organization_id)
             if not account_secret or account_secret not in valid_secrets:
                 logger.warning(
                     "Meta webhook: signature not valid for account %s's org app; skipping event.",
@@ -139,8 +148,10 @@ def facebook_webhook(request):
     """
     if request.method == "GET":
         return _meta_verify(request, settings.FACEBOOK_WEBHOOK_VERIFY_TOKEN)
-    # Facebook + Instagram (Facebook Login) share one Meta app.
-    return _meta_receive(request, platforms=["facebook", "instagram"])
+    # Instagram Unified Login also receives events from the Meta app's Instagram object.
+    return _meta_receive(
+        request, platforms=["facebook", "instagram", "instagram_login"], instagram_login_mode="unified"
+    )
 
 
 @csrf_exempt
@@ -155,7 +166,7 @@ def instagram_login_webhook(request):
     """
     if request.method == "GET":
         return _meta_verify(request, settings.INSTAGRAM_LOGIN_WEBHOOK_VERIFY_TOKEN)
-    return _meta_receive(request, platforms=["instagram_login"])
+    return _meta_receive(request, platforms=["instagram_login"], instagram_login_mode="legacy")
 
 
 # --- Event handlers (shared between facebook + instagram_login) ---
@@ -403,6 +414,7 @@ def _handle_facebook_messaging(account, messaging: dict):
     mid = message_data.get("mid")
     if not mid:
         return
+    mid = canonical_dm_message_id(account, mid)
 
     sender = messaging.get("sender", {})
     outgoing = bool(message_data.get("is_echo") or _is_own_activity(account, sender))
@@ -435,6 +447,8 @@ def _handle_facebook_messaging(account, messaging: dict):
         "attachments": normalize_attachments(message_data.get("attachments", [])),
         "is_unsupported": bool(message_data.get("is_unsupported")),
     }
+    if sender.get("username"):
+        extra["sender_username"] = sender["username"]
     if outgoing:
         extra.update(direction="outbound", recipient_id=sender_id)
     if messaging.get("conversation_id"):
@@ -444,7 +458,7 @@ def _handle_facebook_messaging(account, messaging: dict):
         account=account,
         platform_message_id=str(mid),
         message_type=InboxMessage.MessageType.DM,
-        sender_name=sender.get("name", sender.get("id", "Unknown")),
+        sender_name=sender.get("name") or sender.get("username") or sender_id,
         sender_id=sender_id,
         body=text,
         extra=extra,
@@ -497,9 +511,13 @@ def _create_if_new(
         defaults=defaults,
     )
     if created:
-        from .tasks import InboxSyncEngine
+        from .profiles import inherit_instagram_dm_profile
+        from .tasks import InboxSyncEngine, request_instagram_dm_profiles
 
         inherit_dm_assignee(obj)
+        inherit_instagram_dm_profile(obj)
+        if message_type == InboxMessage.MessageType.DM:
+            transaction.on_commit(lambda: request_instagram_dm_profiles(account, sender_id))
         if extra.get("direction") == "outbound":
             inherit_outbound_status(obj)
         else:

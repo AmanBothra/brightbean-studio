@@ -1,8 +1,4 @@
-import logging
-
 from django.apps import AppConfig
-
-logger = logging.getLogger(__name__)
 
 
 class IntelligenceConfig(AppConfig):
@@ -31,18 +27,9 @@ class IntelligenceConfig(AppConfig):
         already exists. ``django-background-tasks`` matches verbose_name
         for the dedup check.
         """
-        try:
-            from background_task.models import Task
+        from apps.common.background import register_recurring_task
+        from apps.intelligence.tasks import reconcile_intelligence_subscriptions
 
-            from apps.intelligence.tasks import reconcile_intelligence_subscriptions
-
-            if not Task.objects.filter(
-                verbose_name="intelligence_reconcile",
-            ).exists():
-                reconcile_intelligence_subscriptions(
-                    repeat=6 * 3600,  # every 6 hours
-                    verbose_name="intelligence_reconcile",
-                )
-                logger.info("Registered recurring intelligence reconcile task (every 6h)")
-        except Exception:
-            logger.debug("Skipping intelligence reconcile registration (DB not ready)")
+        register_recurring_task(
+            reconcile_intelligence_subscriptions, repeat=6 * 3600, verbose_name="intelligence_reconcile"
+        )

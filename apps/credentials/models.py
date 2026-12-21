@@ -26,7 +26,7 @@ REQUIRED_CREDENTIAL_KEYS = {
 }
 
 
-def derive_is_configured(platform, credentials):
+def derive_is_configured(platform, credentials, *, instagram_login_mode=None):
     """Return True when ``credentials`` holds every required key for ``platform``.
 
     Used to populate ``PlatformCredential.is_configured`` (the runtime gate) from
@@ -36,6 +36,12 @@ def derive_is_configured(platform, credentials):
     if not groups:
         return False
     creds = credentials or {}
+    if platform == "instagram_login" and instagram_login_mode != "legacy":
+        unified = all(
+            str(creds.get(key) or "").strip() for key in ("unified_config_id", "unified_app_id", "unified_app_secret")
+        )
+        if unified or instagram_login_mode == "unified":
+            return unified
     return all(any(str(creds.get(k) or "").strip() for k in group) for group in groups)
 
 
@@ -119,7 +125,7 @@ def _extract_secret(credentials):
     return creds.get("app_secret") or creds.get("client_secret") or ""
 
 
-def resolve_platform_credentials(platform, org_id):
+def resolve_platform_credentials(platform, org_id, *, instagram_login_mode=None):
     """Return app credentials for ``platform``, with ``.env`` dominant.
 
     If env has any non-empty value for the platform it wins; otherwise fall back
@@ -130,12 +136,14 @@ def resolve_platform_credentials(platform, org_id):
     env_creds = getattr(settings, "PLATFORM_CREDENTIALS_FROM_ENV", {}).get(platform, {})
     # .env wins only when it fully satisfies the platform's required keys, so a
     # partial env config can't shadow a complete admin-entered row.
-    if derive_is_configured(platform, env_creds):
+    if derive_is_configured(platform, env_creds, instagram_login_mode=instagram_login_mode):
         credentials = dict(env_creds)
     else:
         try:
             cred = PlatformCredential.objects.for_org(org_id).get(platform=platform, is_configured=True)
             credentials = dict(cred.credentials)
+            if not derive_is_configured(platform, credentials, instagram_login_mode=instagram_login_mode):
+                credentials = dict(env_creds)
         except PlatformCredential.DoesNotExist:
             credentials = dict(env_creds)
     if platform == "instagram" and credentials:
@@ -145,16 +153,19 @@ def resolve_platform_credentials(platform, org_id):
     return credentials
 
 
-def resolve_app_secret(platform, org_id):
+def resolve_app_secret(platform, org_id, *, instagram_login_mode=None):
     """Return the single app secret for one org's platform (.env dominant).
 
     Used to bind inbound-webhook verification to the specific account/org being
     written, so one org's secret can't authorize events for another org.
     """
-    return _extract_secret(resolve_platform_credentials(platform, org_id))
+    credentials = resolve_platform_credentials(platform, org_id, instagram_login_mode=instagram_login_mode)
+    if platform == "instagram_login" and instagram_login_mode == "unified":
+        return credentials.get("unified_app_secret") or ""
+    return _extract_secret(credentials)
 
 
-def resolve_app_secrets(*platforms):
+def resolve_app_secrets(*platforms, instagram_login_mode=None):
     """Return all candidate app secrets for verifying inbound webhooks.
 
     Webhook verification authenticates an inbound event rather than selecting a
@@ -167,12 +178,23 @@ def resolve_app_secrets(*platforms):
 
     env_map = getattr(settings, "PLATFORM_CREDENTIALS_FROM_ENV", {})
     secrets = []
+
+    def add_secrets(platform, credentials):
+        if platform != "instagram_login" or instagram_login_mode != "unified":
+            secret = _extract_secret(credentials)
+            if secret and secret not in secrets:
+                secrets.append(secret)
+        if (
+            platform == "instagram_login"
+            and instagram_login_mode != "legacy"
+            and derive_is_configured(platform, credentials, instagram_login_mode="unified")
+        ):
+            secret = credentials.get("unified_app_secret")
+            if secret and secret not in secrets:
+                secrets.append(secret)
+
     for platform in platforms:
-        env_secret = _extract_secret(env_map.get(platform, {}))
-        if env_secret and env_secret not in secrets:
-            secrets.append(env_secret)
+        add_secrets(platform, env_map.get(platform, {}))
     for cred in PlatformCredential.objects.filter(platform__in=platforms, is_configured=True):
-        secret = _extract_secret(cred.credentials)
-        if secret and secret not in secrets:
-            secrets.append(secret)
+        add_secrets(cred.platform, cred.credentials)
     return secrets

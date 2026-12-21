@@ -8,6 +8,7 @@ import logging
 from django.conf import settings
 from django.contrib.auth import login
 from django.core.mail import EmailMultiAlternatives
+from django.db import transaction
 from django.template.loader import render_to_string
 from django.utils import timezone
 
@@ -110,6 +111,20 @@ def generate_magic_link(workspace, client_user, created_by):
     return token
 
 
+def client_membership(user, workspace_id, *, lock=False):
+    members = WorkspaceMembership.objects.filter(
+        user=user,
+        user__is_active=True,
+        workspace_id=workspace_id,
+        workspace_role=WorkspaceMembership.WorkspaceRole.CLIENT,
+        workspace__is_archived=False,
+    ).select_related("workspace", "custom_role")
+    if lock:
+        members = members.select_for_update(of=("self", "workspace"))
+    member = members.first()
+    return member if member and member.effective_permissions.get("approve_posts") else None
+
+
 def peek_magic_link(token_string):
     """Validate a magic link token *without* consuming it.
 
@@ -122,12 +137,13 @@ def peek_magic_link(token_string):
     except MagicLinkToken.DoesNotExist:
         return None
 
-    if token.is_expired or token.is_consumed:
+    if token.is_expired or token.is_consumed or not client_membership(token.user, token.workspace_id):
         return None
 
     return token
 
 
+@transaction.atomic
 def consume_magic_link(token_string):
     """Validate and atomically consume a magic link token (single-use).
 
@@ -140,11 +156,11 @@ def consume_magic_link(token_string):
     except MagicLinkToken.DoesNotExist:
         return None, None, False
 
-    if token.is_expired:
+    if token.is_expired or not client_membership(token.user, token.workspace_id, lock=True):
         return None, None, False
 
     # Atomic single-use: only the request that flips is_consumed False->True wins.
-    consumed = MagicLinkToken.objects.filter(pk=token.pk, is_consumed=False).update(
+    consumed = MagicLinkToken.objects.filter(pk=token.pk, is_consumed=False, expires_at__gt=timezone.now()).update(
         is_consumed=True,
         last_used_at=timezone.now(),
     )

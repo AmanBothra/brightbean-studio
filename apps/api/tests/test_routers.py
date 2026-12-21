@@ -323,6 +323,45 @@ class TestInternalNotesVisibility:
 
 @pytest.mark.django_db
 class TestIdempotency:
+    def test_failure_to_finalize_does_not_commit_an_untracked_schedule(self, client_with_token, social_account):
+        from unittest.mock import patch
+
+        body = json.dumps(
+            {
+                "social_account_id": str(social_account.pk),
+                "caption": "One scheduled post",
+                "action": "schedule",
+                "scheduled_at": (timezone.now() + timedelta(days=1)).isoformat(),
+                "idempotency_key": "retry-after-finalization",
+            }
+        )
+        client_with_token.raise_request_exception = False
+        with patch("apps.api.routers.posts.finalize_idempotent_response", side_effect=RuntimeError("write failed")):
+            response = client_with_token.post("/api/v1/posts/", data=body, content_type="application/json")
+        assert response.status_code == 500
+        assert not Post.objects.exists()
+        responses = [
+            client_with_token.post("/api/v1/posts/", data=body, content_type="application/json") for _ in range(2)
+        ]
+        assert [r.status_code for r in responses] == [201, 201]
+        assert responses[0].json()["id"] == responses[1].json()["id"]
+        assert PlatformPost.objects.filter(status="scheduled").count() == 1
+
+    def test_patch_withdraws_edited_approval(self, client_with_token, workspace, user, social_account):
+        post = Post.objects.create(workspace=workspace, author=user, caption="Before")
+        channel = PlatformPost.objects.create(post=post, social_account=social_account, status="approved")
+        response = client_with_token.patch(
+            f"/api/v1/posts/{post.pk}", data=json.dumps({"caption": "After"}), content_type="application/json"
+        )
+        assert response.status_code == 200
+        channel.refresh_from_db()
+        assert channel.status == "pending_review"
+
+    def test_archived_workspace_rejects_existing_key(self, client_with_token, workspace):
+        workspace.is_archived = True
+        workspace.save()
+        assert client_with_token.get("/api/v1/me/").status_code == 401
+
     def test_same_key_same_body_replays(self, client_with_token, social_account):
         body = {
             "social_account_id": str(social_account.id),

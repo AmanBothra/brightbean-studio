@@ -868,10 +868,6 @@ def _upload_media(args: dict, context: dict[str, Any]) -> dict:
     except ValidationError as exc:
         raise JsonRpcError(INVALID_PARAMS, "; ".join(getattr(exc, "messages", [str(exc)]))) from exc
 
-    from apps.media_library.tasks import process_media_asset
-
-    process_media_asset(str(asset.id))
-
     return _wrap_text(_serialize_media(asset))
 
 
@@ -981,14 +977,11 @@ def _request_media_upload(args: dict, context: dict[str, Any]) -> dict:
 
 def _finalize_media_upload(args: dict, context: dict[str, Any]) -> dict:
     from django.core.exceptions import ValidationError
-    from django.db import transaction
-    from django.utils import timezone
 
-    from apps.media_library.models import MediaAsset, PendingUpload
+    from apps.media_library.models import PendingUpload
     from apps.media_library.quotas import StorageQuotaExceededError
-    from apps.media_library.services import inspect_uploaded_object, register_uploaded_asset
+    from apps.media_library.services import finalize_pending_upload
     from apps.media_library.storage import supports_presigned_post
-    from apps.media_library.tasks import process_media_asset
 
     _require_perm(context, "upload_media")
     if not supports_presigned_post():
@@ -1002,63 +995,22 @@ def _finalize_media_upload(args: dict, context: dict[str, Any]) -> dict:
     folder = _resolve_media_folder(workspace, args)
     tags = _parse_media_tags(args)
 
-    # Tenant-scoped fetch (no lock) for the fast replay path and to read the key.
     try:
-        pending = PendingUpload.objects.get(id=upload_id, workspace_id=workspace.id)
+        asset = finalize_pending_upload(
+            upload_id=upload_id,
+            workspace=workspace,
+            uploaded_by=api_key.issued_by if api_key.issued_by_id else None,
+            folder=folder,
+            alt_text=args.get("alt_text", "") or "",
+            title=args.get("title", "") or "",
+            tags=tags,
+        )
     except PendingUpload.DoesNotExist as exc:
         raise JsonRpcError(INVALID_PARAMS, "Upload not found") from exc
-
-    if pending.finalized_at:
-        # Idempotent replay — return the existing asset, never mint a second.
-        if pending.media_asset_id is None:
-            # Finalized earlier but the asset was since deleted; don't re-create.
-            raise JsonRpcError(INVALID_PARAMS, "This upload was already finalized; its media asset no longer exists.")
-        asset = pending.media_asset
-    else:
-        if pending.expires_at < timezone.now():
-            raise JsonRpcError(INVALID_PARAMS, "This upload request has expired; request a new one.")
-        # Inspect the stored object (HEAD + range-GET) OUTSIDE the row lock so the
-        # lock never spans remote round-trips.
-        try:
-            inspected = inspect_uploaded_object(pending)
-        except FileNotFoundError as exc:
-            raise JsonRpcError(INVALID_PARAMS, str(exc)) from exc
-        except StorageQuotaExceededError as exc:
-            raise JsonRpcError(
-                INVALID_PARAMS,
-                f"Storage quota exceeded: used={exc.used} limit={exc.limit} attempted={exc.attempted}",
-            ) from exc
-        except ValidationError as exc:
-            raise JsonRpcError(INVALID_PARAMS, "; ".join(getattr(exc, "messages", [str(exc)]))) from exc
-
-        # Create + mark finalized under a short row lock, re-checking idempotency
-        # so a finalize that won the race while we inspected still wins.
-        with transaction.atomic():
-            locked = PendingUpload.objects.select_for_update().get(id=upload_id, workspace_id=workspace.id)
-            if locked.finalized_at and locked.media_asset_id:
-                asset = locked.media_asset
-            else:
-                asset = register_uploaded_asset(
-                    pending=locked,
-                    inspected=inspected,
-                    uploaded_by=api_key.issued_by if api_key.issued_by_id else None,
-                    folder=folder,
-                    alt_text=args.get("alt_text", "") or "",
-                    title=args.get("title", "") or "",
-                    tags=tags,
-                )
-                locked.finalized_at = timezone.now()
-                locked.media_asset = asset
-                locked.save(update_fields=["finalized_at", "media_asset"])
-
-    # ``asset`` is non-None in both branches above (the replay branch is guarded
-    # by ``media_asset_id``); assert it so mypy narrows the nullable FK.
-    assert asset is not None
-
-    # Ensure processing is queued — for a fresh asset, or to self-heal a replay
-    # whose original enqueue was lost (asset still stuck at 'pending').
-    if asset.processing_status == MediaAsset.ProcessingStatus.PENDING:
-        process_media_asset(str(asset.id))
+    except (FileNotFoundError, StorageQuotaExceededError) as exc:
+        raise JsonRpcError(INVALID_PARAMS, str(exc)) from exc
+    except ValidationError as exc:
+        raise JsonRpcError(INVALID_PARAMS, "; ".join(exc.messages)) from exc
     return _wrap_text(_serialize_media(asset))
 
 

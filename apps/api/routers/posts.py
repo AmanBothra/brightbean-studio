@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import uuid
 
+from django.db import transaction
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from ninja import Router, Status
@@ -40,6 +41,7 @@ from apps.api.schemas import (
     UpdatePostRequest,
 )
 from apps.composer.models import Post
+from apps.composer.review import content_snapshot, invalidate_if_changed
 from apps.composer.services import (
     create_post,
     media_change_blocker,
@@ -241,40 +243,42 @@ def create(request, payload: CreatePostRequest):
     # after the claim releases the slot, the agent can retry, and the
     # retry will reach create_post fresh (or replay if finalize did
     # commit before the failure).
+
     try:
-        post = create_post(
-            workspace=request.api_key.workspace,
-            social_account=social_account,
-            caption=payload.caption,
-            media_asset_ids=payload.media_asset_ids,
-            title=payload.title,
-            first_comment=payload.first_comment,
-            internal_notes=payload.internal_notes,
-            scheduled_at=payload.scheduled_at,
-            # A scheduled post carries a real time, not a proposal — ignore any
-            # proposed_publish_at when scheduling so the two never coexist.
-            proposed_publish_at=None if payload.action == "schedule" else payload.proposed_publish_at,
-            author=request.user if not request.user.is_anonymous else None,
-            status="scheduled" if payload.action == "schedule" else "draft",
-            platform_overrides=platform_overrides,
-        )
-        body = _post_to_response(request, post)
-        status_code = 201
-        log_audit_entry(
-            request,
-            action=f"post.create.{payload.action}",
-            target_id=post.id,
-            status_code=status_code,
-        )
-        # ``model_dump(mode='json')`` yields JSON-safe primitives
-        # (UUID→str, datetime→ISO-8601 str) so the response_body
-        # JSONField round-trips cleanly through psycopg's jsonb adapter.
-        finalize_idempotent_response(
-            api_key=request.api_key,
-            idempotency_key=idempotency_key,
-            status_code=status_code,
-            body=body.model_dump(mode="json"),
-        )
+        with transaction.atomic():
+            post = create_post(
+                workspace=request.api_key.workspace,
+                social_account=social_account,
+                caption=payload.caption,
+                media_asset_ids=payload.media_asset_ids,
+                title=payload.title,
+                first_comment=payload.first_comment,
+                internal_notes=payload.internal_notes,
+                scheduled_at=payload.scheduled_at,
+                # A scheduled post carries a real time, not a proposal — ignore any
+                # proposed_publish_at when scheduling so the two never coexist.
+                proposed_publish_at=None if payload.action == "schedule" else payload.proposed_publish_at,
+                author=request.user if not request.user.is_anonymous else None,
+                status="scheduled" if payload.action == "schedule" else "draft",
+                platform_overrides=platform_overrides,
+            )
+            body = _post_to_response(request, post)
+            status_code = 201
+            log_audit_entry(
+                request,
+                action=f"post.create.{payload.action}",
+                target_id=post.id,
+                status_code=status_code,
+            )
+            # ``model_dump(mode='json')`` yields JSON-safe primitives
+            # (UUID→str, datetime→ISO-8601 str) so the response_body
+            # JSONField round-trips cleanly through psycopg's jsonb adapter.
+            finalize_idempotent_response(
+                api_key=request.api_key,
+                idempotency_key=idempotency_key,
+                status_code=status_code,
+                body=body.model_dump(mode="json"),
+            )
     except ValueError as exc:
         # Use the *effective* idempotency key (header fallback applied)
         # so a header-only client's claim is released too — Codex PR #53
@@ -300,8 +304,15 @@ def retrieve(request, post_id: uuid.UUID):
 @router.patch("/{post_id}", response=PostResponse, summary="Update draft fields")
 def update(request, post_id: uuid.UUID, payload: UpdatePostRequest):
     enforce_http_rate_limits(request, is_write=True)
+    with transaction.atomic():
+        return _update_locked(request, post_id, payload)
+
+
+def _update_locked(request, post_id: uuid.UUID, payload: UpdatePostRequest):
     _require_perm(request, "create_posts")  # mirrors composer's create-or-edit perm
+    get_object_or_404(Post.objects.select_for_update(), pk=post_id, workspace_id=request.api_key.workspace_id)
     post = _get_workspace_post(request, post_id)
+    before = content_snapshot(post)
 
     # Only allow updates while editable.
     if not post.is_editable:
@@ -331,7 +342,6 @@ def update(request, post_id: uuid.UUID, payload: UpdatePostRequest):
     # input before any database mutation, then perform all mutations
     # inside a single ``transaction.atomic()`` block. Either everything
     # commits or nothing does.
-    from django.db import transaction
 
     from apps.composer.models import PostMedia
     from apps.media_library.models import MediaAsset
@@ -402,6 +412,8 @@ def update(request, post_id: uuid.UUID, payload: UpdatePostRequest):
         if update_fields:
             post.save(update_fields=[*update_fields, "updated_at"])
 
+        invalidate_if_changed(post, before)
+        post.refresh_from_db()
         sync_post_scheduled_at(post)
 
     post.refresh_from_db()
@@ -438,7 +450,6 @@ def schedule(request, post_id: uuid.UUID, payload: ScheduleRequest):
     # child 2's ``transition_to`` rejects the move (concurrent admin
     # edit, state-machine conflict) — the route 422s but the post is
     # left in a half-scheduled state.
-    from django.db import transaction
 
     with transaction.atomic():
         for pp in drafts:
@@ -467,7 +478,6 @@ def cancel(request, post_id: uuid.UUID):
     # would otherwise leave the publisher with a mix of ``draft`` and
     # ``scheduled`` children, which is exactly the inconsistent state
     # the route was supposed to prevent.
-    from django.db import transaction
 
     with transaction.atomic():
         for pp in scheduled_children:

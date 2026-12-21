@@ -15,6 +15,8 @@ from datetime import timedelta
 from typing import Any, NamedTuple
 
 from django.db import connections
+from django.db.models import FloatField, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.text import get_text_list
 
@@ -617,7 +619,7 @@ def all_posts_for(
             status=PlatformPost.Status.PUBLISHED,
             published_at__isnull=False,
         )
-        .select_related("post")
+        .select_related("post", "social_account")
         .prefetch_related("post__media_attachments__media_asset")
         .order_by("-published_at")
     )
@@ -625,13 +627,35 @@ def all_posts_for(
         cutoff = timezone.now() - timedelta(days=days_filter)
         qs = qs.filter(published_at__gte=cutoff)
 
-    posts: list[PlatformPost] = list(qs)
     metrics = post_metrics_for(account.platform)
+    primary = PLATFORM_PRIMARY.get(account.platform, "")
+    effective_sort = sort_key if (sort_key in metrics or sort_key == "date") else primary
+    media_kind = _platform_kind(account.platform)
+    if type_filter not in ("all", media_kind):
+        qs = qs.none()
+    total = qs.count()
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    safe_page = max(1, min(page, total_pages))
+    start = (safe_page - 1) * page_size
+    end = start + page_size
+
+    prefix = "" if sort_dir == "asc" else "-"
+    if effective_sort and effective_sort != "date":
+        latest = (
+            PostInsightsSnapshot.objects.filter(platform_post_id=OuterRef("pk"), metric_key=effective_sort)
+            .order_by("-date")
+            .values("value")[:1]
+        )
+        qs = qs.annotate(sort_value=Coalesce(Subquery(latest), 0.0, output_field=FloatField())).order_by(
+            prefix + "sort_value", "-published_at", "pk"
+        )
+    else:
+        qs = qs.order_by(prefix + "published_at", "pk")
+    posts = list(qs[start:end])
     stats_by_post = _latest_post_stats([p.id for p in posts], metrics)
 
     rows: list[dict[str, Any]] = []
     for p in posts:
-        media_kind = _media_kind(p)
         rows.append(
             {
                 "post": p,
@@ -643,30 +667,13 @@ def all_posts_for(
                 "stats": stats_by_post.get(p.id, {}),
             }
         )
-    if type_filter != "all":
-        rows = [r for r in rows if r["media_kind"] == type_filter]
-
-    primary = PLATFORM_PRIMARY.get(account.platform, "")
-    effective_sort = sort_key if (sort_key in metrics or sort_key == "date") else primary
-    reverse = sort_dir != "asc"
-    if effective_sort == "date":
-        rows.sort(key=lambda r: r["days_ago"] if r["days_ago"] is not None else 9999, reverse=not reverse)
-    elif effective_sort:
-        rows.sort(key=lambda r: r["stats"].get(effective_sort, 0), reverse=reverse)
-
-    total = len(rows)
-    total_pages = max(1, (total + page_size - 1) // page_size)
-    safe_page = max(1, min(page, total_pages))
-    start = (safe_page - 1) * page_size
-    end = start + page_size
-    page_rows = rows[start:end]
 
     return {
         "metrics": metrics,
         "metric_labels": [{"key": m, "label": _label(m), "kind": kind_of(m)} for m in metrics],
         "media_kinds": sorted({r["media_kind"] for r in rows} - {""}),
         "type_filter": type_filter,
-        "rows": page_rows,
+        "rows": rows,
         "total": total,
         "page": safe_page,
         "total_pages": total_pages,
@@ -802,6 +809,10 @@ def _post_sparklines_with_freshness(post: PlatformPost, metrics: list[str]) -> t
 
 def _media_kind(post: PlatformPost) -> str:
     """Best-effort media-kind label for the table filter and detail header."""
+    return _platform_kind(post.social_account.platform)
+
+
+def _platform_kind(platform):
     platform_default = {
         "instagram": "Post",
         "instagram_login": "Post",
@@ -816,7 +827,7 @@ def _media_kind(post: PlatformPost) -> str:
         "google_business": "Post",
         "mastodon": "Post",
     }
-    return platform_default.get(post.social_account.platform, "Post")
+    return platform_default.get(platform, "Post")
 
 
 def _first_media_preview(post: PlatformPost) -> dict[str, str] | None:

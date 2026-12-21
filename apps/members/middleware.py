@@ -20,14 +20,7 @@ class RBACMiddleware:
         request.workspace - the current Workspace (or None, set by views)
         request.workspace_membership - the WorkspaceMembership (or None)
 
-    Note: v1 supports one org per user. The query uses .first() which is
-    correct since unique_together=("user", "organization") and v1 only
-    creates one org membership per user. If multi-org is added later,
-    this must resolve org from URL or session context.
-
-    Resolution happens in process_view (not __call__) because
-    request.resolver_match is only available after URL resolution,
-    which occurs inside get_response.
+    Resolve global organization context from the active workspace.
     """
 
     def __init__(self, get_response):
@@ -48,12 +41,13 @@ class RBACMiddleware:
         # resolution). Here we only resolve org directly and fall back to
         # last_workspace_id for global pages that have no workspace_id in the URL.
         if hasattr(request, "user") and request.user.is_authenticated:
-            # Resolve org membership.
-            # In v1, each user belongs to exactly one organization.
-            org_membership = OrgMembership.objects.filter(user=request.user).select_related("organization").first()
-            if org_membership:
-                request.org = org_membership.organization
-                request.org_membership = org_membership
+            if getattr(request, "session", {}).get("is_portal_session"):
+                if not request.path.startswith("/portal/") and request.path not in {
+                    "/accounts/logout/",
+                    "/accounts/accept-terms/",
+                }:
+                    raise PermissionDenied("This session is limited to the client portal.")
+                return self.get_response(request)
 
             # Fall back to last_workspace_id so global pages
             # (e.g. /notifications/) can still show workspace nav.
@@ -72,6 +66,16 @@ class RBACMiddleware:
                     request.workspace = ws_membership.workspace
                     request.workspace_membership = ws_membership
 
+            memberships = OrgMembership.objects.filter(user=request.user).select_related("organization")
+            if request.workspace:
+                memberships = memberships.filter(organization_id=request.workspace.organization_id)
+            # A missing/stale active workspace must never silently pick another
+            # tenant when several organizations are available.
+            candidates = list(memberships[:2])
+            request.org_membership = candidates[0] if len(candidates) == 1 else None
+            if request.org_membership:
+                request.org = request.org_membership.organization
+
         return self.get_response(request)
 
     def process_view(self, request, view_func, view_args, view_kwargs):
@@ -85,6 +89,20 @@ class RBACMiddleware:
         # has no workspace in it at all.
         workspace_id = view_kwargs.get("workspace_id")
         if not workspace_id:
+            # Global create/settings forms have no resource ID to bind a stale tab
+            # to the organization it displayed. Reject a changed context.
+            if (
+                request.method == "POST"
+                and getattr(request, "org", None)
+                and request.resolver_match.view_name
+                in {"organizations:settings", "workspaces:create", "media_library_org:shared_upload"}
+            ):
+                submitted = request.POST.get("organization_id")
+                if (submitted and submitted != str(request.org.pk)) or (
+                    not submitted
+                    and OrgMembership.objects.filter(user=request.user).exclude(organization=request.org).exists()
+                ):
+                    raise PermissionDenied("Organization changed. Reload and try again.")
             return None
 
         if not hasattr(request, "user") or not request.user.is_authenticated:
@@ -105,11 +123,19 @@ class RBACMiddleware:
         if not ws_membership:
             raise PermissionDenied("You do not have access to this workspace.")
 
+        request.org = request.org_membership = None
         request.workspace = ws_membership.workspace
         request.workspace_membership = ws_membership
+        if request.workspace.is_archived:
+            restoring = request.resolver_match.view_name == "workspaces:settings" and request.POST.get("action") in {
+                "unarchive_workspace",
+                "delete_workspace",
+            }
+            if request.method not in {"GET", "HEAD", "OPTIONS"} and not restoring:
+                raise PermissionDenied("Restore this workspace before making changes.")
 
         # Keep last_workspace_id in sync so global pages show the right workspace
-        if request.user.last_workspace_id != ws_membership.workspace_id:
+        if not request.workspace.is_archived and request.user.last_workspace_id != ws_membership.workspace_id:
             request.user.last_workspace_id = ws_membership.workspace_id
             request.user.save(update_fields=["last_workspace_id"])
 

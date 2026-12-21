@@ -152,6 +152,11 @@ class HoldTests(ApprovalWorkflowBase):
 
 
 class TwoStageFlowTests(ApprovalWorkflowBase):
+    def setUp(self):
+        super().setUp()
+        self.client_user = _make_user("client@example.com")
+        WorkspaceMembership.objects.create(user=self.client_user, workspace=self.ws, workspace_role="client")
+
     def test_submit_approve_client_hold_path(self):
         self.ws.approval_workflow_mode = "required_internal_and_client"
         self.ws.save(update_fields=["approval_workflow_mode"])
@@ -163,7 +168,9 @@ class TwoStageFlowTests(ApprovalWorkflowBase):
         services.approve_post(post, self.reviewer, self.ws)  # internal → client stage
         self.assertEqual(post.platform_posts.get().status, "pending_client")
 
-        services.approve_post(post, self.author, self.ws)  # client sign-off
+        self.assertFalse(services.approve_post(post, self.reviewer, self.ws))
+        self.assertFalse(services.approve_post(post, self.author, self.ws))
+        services.approve_post(post, self.client_user, self.ws)  # client sign-off
         self.assertEqual(post.platform_posts.get().status, "approved")
 
         services.request_hold(post, self.author, self.ws, "Hold for a sec")
@@ -183,7 +190,7 @@ class TwoStageFlowTests(ApprovalWorkflowBase):
         self.assertFalse(Notification.objects.filter(user=self.author, event_type=EventType.POST_APPROVED).exists())
 
         # Client sign-off reaches approved — now the author is notified.
-        services.approve_post(post, self.reviewer, self.ws)
+        services.approve_post(post, self.client_user, self.ws)
         self.assertEqual(post.platform_posts.get().status, "approved")
         self.assertTrue(Notification.objects.filter(user=self.author, event_type=EventType.POST_APPROVED).exists())
 
@@ -303,6 +310,17 @@ class ApprovedEditReReviewTests(ApprovalWorkflowBase):
         }
         data.update(overrides)
         return data
+
+    def test_override_edits_withdraw_each_approval_stage(self):
+        self.ws.approval_workflow_mode = "required_internal_and_client"
+        self.ws.save()
+        for status in ["approved", "scheduled", "pending_client", "on_hold", "failed"]:
+            with self.subTest(status=status):
+                self.post.platform_posts.update(status=status)
+                data = self._payload(**{f"override_caption_{self.account.pk}": status})
+                resp = self.client.post(self.save_url, data=data)
+                self.assertIn(resp.status_code, (200, 204, 302))
+                self.assertEqual(self.post.platform_posts.get().status, "pending_review")
 
     def test_resubmit_service_accepts_approved(self):
         services.resubmit_post(self.post, self.author, self.ws)
@@ -461,6 +479,29 @@ class PortalMixedPostActionTests(TestCase):
         session["is_portal_session"] = True
         session["portal_workspace_id"] = str(self.ws.id)
         session.save()
+
+    def test_client_reviews_only_client_channels_and_sees_their_copy(self):
+        post = Post.objects.create(workspace=self.ws, author=self.author, caption="Base")
+        PlatformPost.objects.create(
+            post=post,
+            social_account=self.ig,
+            status="pending_client",
+            platform_specific_caption="Actual copy",
+            platform_specific_first_comment="Actual comment",
+        )
+        internal = PlatformPost.objects.create(
+            post=post, social_account=self.li, status="pending_review", platform_specific_caption="Internal copy"
+        )
+        self._login_portal()
+        page = self.client.get(reverse("client_portal:approval_queue"))
+        self.assertContains(page, "Actual copy")
+        self.assertContains(page, "Actual comment")
+        self.assertNotContains(page, "Internal copy")
+        result = self.client.post(reverse("client_portal:approve", args=[post.pk]), HTTP_HX_REQUEST="true")
+        self.assertIn("awaiting scheduling", result.headers["HX-Trigger"])
+        internal.refresh_from_db()
+        self.assertEqual(internal.status, "pending_review")
+        self.assertEqual(post.platform_posts.get(social_account=self.ig).status, "approved")
 
     def test_mixed_pending_post_exposes_client_actions(self):
         post = Post.objects.create(workspace=self.ws, author=self.author, title="MIXEDCLIENT", caption="c")

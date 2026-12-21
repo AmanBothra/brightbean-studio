@@ -57,7 +57,7 @@ def provider():
 def test_health_checks_save_metadata_and_tokens_without_backfill(account, provider, refresh):
     account.token_expires_at = timezone.now() + timedelta(days=1 if refresh else 30)
     account.save(update_fields=["token_expires_at"])
-    with patch("providers.get_provider", return_value=provider):
+    with patch("providers.get_provider", return_value=provider), TestCase.captureOnCommitCallbacks(execute=True):
         check_social_account_health.now(str(account.pk))
     account.refresh_from_db()
     assert account.follower_count == 5
@@ -78,7 +78,7 @@ def test_health_check_without_refresh_does_not_overwrite_concurrently_rotated_to
         )
 
     provider.get_profile.side_effect = profile
-    with patch("providers.get_provider", return_value=provider):
+    with patch("providers.get_provider", return_value=provider), TestCase.captureOnCommitCallbacks(execute=True):
         check_social_account_health.now(str(account.pk))
     account.refresh_from_db()
     assert account.oauth_access_token == "publisher-token"
@@ -98,7 +98,7 @@ def test_health_check_with_refresh_preserves_a_later_publisher_refresh(account, 
         return AccountProfile(platform_id="queue-account", name="Queue Account", follower_count=5)
 
     provider.get_profile.side_effect = profile
-    with patch("providers.get_provider", return_value=provider):
+    with patch("providers.get_provider", return_value=provider), TestCase.captureOnCommitCallbacks(execute=True):
         check_social_account_health.now(str(account.pk))
     account.refresh_from_db()
     assert account.oauth_access_token == "publisher-token"
@@ -111,7 +111,10 @@ def test_health_check_with_refresh_preserves_a_later_publisher_refresh(account, 
 def test_publish_token_refresh_does_not_queue_backfill(account, provider):
     account.token_expires_at = timezone.now() + timedelta(minutes=1)
     account.save(update_fields=["token_expires_at"])
-    with patch("apps.publisher.engine.get_provider", return_value=provider):
+    with (
+        patch("apps.publisher.engine.get_provider", return_value=provider),
+        TestCase.captureOnCommitCallbacks(execute=True),
+    ):
         _, token = _provider_and_access_token(account)
     assert token == "fresh-token"
     assert Task.objects.filter(task_name=backfill_account_analytics.name).count() == 0
@@ -130,13 +133,15 @@ def test_health_suppression_covers_reloaded_instances_and_resets_afterwards(acco
         )
 
     provider.get_profile.side_effect = profile
-    with patch("providers.get_provider", return_value=provider):
+    with patch("providers.get_provider", return_value=provider), TestCase.captureOnCommitCallbacks(execute=True):
         check_social_account_health.now(str(account.pk))
     assert Task.objects.filter(task_name=backfill_account_analytics.name).count() == 0
     # Outside the maintenance context, a genuine reconnect still queues work.
     account.refresh_from_db()
-    account.oauth_access_token = "reconnected"
-    account.save(update_fields=["oauth_access_token"])
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        account.oauth_access_token = "reconnected"
+        account.save(update_fields=["oauth_access_token"])
+        assert Task.objects.filter(task_name=backfill_account_analytics.name).count() == 0
     assert Task.objects.filter(task_name=backfill_account_analytics.name).count() == 1
 
 

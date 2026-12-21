@@ -9,6 +9,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from apps.media_library.validators import image_upload_name
 from apps.members.decorators import require_org_role
 from apps.members.models import OrgMembership, WorkspaceMembership
+from apps.organizations.models import Organization
 
 from .models import Workspace
 
@@ -75,11 +76,11 @@ def workspace_settings(request, workspace_id):
 
         if action == "archive_workspace" and is_owner_or_manager:
             with transaction.atomic():
-                active_count = (
-                    Workspace.objects.select_for_update()
-                    .filter(organization=workspace.organization, is_archived=False)
-                    .count()
-                )
+                Organization.objects.select_for_update().get(pk=workspace.organization_id)
+                workspace.refresh_from_db()
+                active_count = Workspace.objects.filter(
+                    organization_id=workspace.organization_id, is_archived=False
+                ).count()
                 if active_count <= 1:
                     messages.error(request, "Cannot archive the last workspace in the organization.")
                     return redirect("workspaces:settings", workspace_id=workspace.id)
@@ -96,11 +97,11 @@ def workspace_settings(request, workspace_id):
 
         if action == "delete_workspace" and is_owner_or_manager:
             with transaction.atomic():
-                active_count = (
-                    Workspace.objects.select_for_update()
-                    .filter(organization=workspace.organization, is_archived=False)
-                    .count()
-                )
+                Organization.objects.select_for_update().get(pk=workspace.organization_id)
+                workspace.refresh_from_db()
+                active_count = Workspace.objects.filter(
+                    organization_id=workspace.organization_id, is_archived=False
+                ).count()
                 if active_count <= 1 and not workspace.is_archived:
                     messages.error(request, "Cannot delete the last workspace in the organization.")
                     return redirect("workspaces:settings", workspace_id=workspace.id)

@@ -240,19 +240,23 @@ class TestDigestModeUser:
 
 @pytest.mark.django_db
 class TestEveryoneElseIsUnaffected:
-    def test_immediate_email_still_goes_out_immediately(self, user, mailoutbox):
+    def test_unbatched_email_goes_out_on_the_next_worker_pass(self, user, mailoutbox, run_notification_jobs):
         notify(user, IMMEDIATE_EMAIL_EVENT, "Changes requested")
 
+        assert mailoutbox == []
+        assert run_notification_jobs() == 1
         assert len(mailoutbox) == 1
         delivery = email_deliveries(user).get()
         assert delivery.batch_queued_at is None
         assert delivery.status == DeliveryStatus.DELIVERED
         assert send_batched_email_digests() == 0
 
-    def test_digest_mode_off_explicitly_is_also_unaffected(self, user, mailoutbox):
+    def test_digest_mode_off_explicitly_is_also_unaffected(self, user, mailoutbox, run_notification_jobs):
         QuietHours.objects.create(user=user, digest_mode=False)
         notify(user, IMMEDIATE_EMAIL_EVENT, "Changes requested")
 
+        assert mailoutbox == []
+        assert run_notification_jobs() == 1
         assert len(mailoutbox) == 1
         assert email_deliveries(user).get().batch_queued_at is None
 

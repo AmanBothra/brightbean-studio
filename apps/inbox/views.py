@@ -296,7 +296,12 @@ def inbox_feed(request, workspace_id):
 
     q = request.GET.get("q", "").strip()
     if q:
-        qs = qs.filter(Q(body__icontains=q) | Q(sender_name__icontains=q) | Q(sender_handle__icontains=q))
+        qs = qs.filter(
+            Q(body__icontains=q)
+            | Q(sender_name__icontains=q)
+            | Q(sender_handle__icontains=q)
+            | Q(extra__sender_username__icontains=q)
+        )
 
     messages = _feed_page(qs, workspace)
 

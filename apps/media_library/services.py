@@ -3,6 +3,7 @@
 import contextlib
 import io
 import logging
+import math
 import os
 import subprocess
 import tempfile
@@ -12,11 +13,11 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import Sum
 from django.utils import timezone
 
-from .models import MediaAsset, MediaAssetVersion, MediaFolder
+from .models import MediaAsset, MediaAssetVersion, MediaFolder, PendingUpload
 from .validators import validate_file
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,17 @@ def create_folder(organization, workspace, name, parent_folder=None):
     return folder
 
 
+def _reserve_quota(organization, size):
+    """Serialize the final usage check and insertion across all upload paths."""
+    from apps.organizations.models import Organization
+
+    from .quotas import enforce_storage_quota
+
+    if organization and getattr(settings, "STORAGE_QUOTA_ENABLED", True):
+        Organization.objects.select_for_update().get(pk=organization.pk)
+    enforce_storage_quota(organization, size)
+
+
 def create_asset(
     organization,
     workspace,
@@ -90,7 +102,6 @@ def create_asset(
     ``StorageQuotaExceededError`` (mapped to HTTP 413 by the API layer) when
     the upload would push usage over the cap.
     """
-    from .quotas import enforce_storage_quota
     from .validators import (  # local import to avoid validator import cycle on the test path
         sniff_mime,
         storage_filename,
@@ -99,8 +110,6 @@ def create_asset(
     file_type, errors = validate_file(uploaded_file)
     if errors:
         raise ValidationError(errors)
-
-    enforce_storage_quota(organization, getattr(uploaded_file, "size", 0) or 0)
 
     sniffed_mime = sniff_mime(uploaded_file) or ""
 
@@ -123,8 +132,43 @@ def create_asset(
         tags=list(tags) if tags else [],
         source=source,
     )
-    asset.save()
+    # A caller may still roll back after this service returns. Keep those
+    # uploads in expiring staging until the outermost commit.
+    from .staging import publish_upload, stage_upload
+
+    nested = connection.in_atomic_block
+    stored_name = None
+    try:
+        with transaction.atomic():
+            _reserve_quota(organization, asset.file_size)
+            if nested:
+                stored_name = stage_upload(asset, uploaded_file)
+                asset_id, destination = asset.pk, asset.file.name
+                transaction.on_commit(lambda: publish_upload(asset_id, destination), robust=True)
+            else:
+                asset.file.save(uploaded_file.name, uploaded_file, save=False)
+                stored_name = asset.file.name
+            asset.save()
+            _queue_processing(asset)
+    except Exception:
+        # Compensate immediate insert/enqueue failures. Never delete a file
+        # referenced by a committed asset after an ambiguous commit result.
+        if stored_name:
+            from .tasks import cleanup_storage
+
+            try:
+                cleanup_storage.now([stored_name])
+            except Exception:
+                logger.exception("Could not clean up the failed media upload %s", asset.pk)
+        raise
     return asset
+
+
+def _queue_processing(asset):
+    # The job and its input row are committed together in PostgreSQL.
+    from .tasks import process_media_asset
+
+    process_media_asset(str(asset.pk))
 
 
 def create_pending_upload(
@@ -151,7 +195,6 @@ def create_pending_upload(
 
     from django.utils import timezone
 
-    from .models import PendingUpload
     from .storage import generate_storage_key, presign_upload
     from .validators import MAX_FILE_SIZES
 
@@ -244,6 +287,7 @@ def inspect_uploaded_object(pending) -> dict:
     return {"size": size, "media_type": file_type, "mime": mime}
 
 
+@transaction.atomic
 def register_uploaded_asset(
     *, pending, inspected, uploaded_by, folder=None, alt_text: str = "", title: str = "", tags=None
 ):
@@ -255,6 +299,7 @@ def register_uploaded_asset(
     *string* to the FileField leaves it committed, so ``save()`` writes only the
     path column — ``storage.save()`` (a re-upload of bytes) is never called.
     """
+    _reserve_quota(pending.organization, inspected["size"])
     asset = MediaAsset(
         organization=pending.organization,
         workspace=pending.workspace,
@@ -271,80 +316,273 @@ def register_uploaded_asset(
     )
     asset.file = pending.storage_key
     asset.save()
+    _queue_processing(asset)
     return asset
 
 
+def finalize_pending_upload(*, upload_id, workspace, uploaded_by, folder=None, alt_text="", title="", tags=None):
+    """Validate storage outside the lock, then finalize once within the caller's workspace."""
+    from background_task.models import Task
+
+    from .tasks import process_media_asset
+
+    uploads = PendingUpload.objects.filter(pk=upload_id, workspace=workspace)
+    pending = uploads.get()
+    inspected = None
+    if not pending.finalized_at:
+        if pending.expires_at < timezone.now():
+            raise ValidationError("This upload request has expired. Request a new one.")
+        inspected = inspect_uploaded_object(pending)
+
+    with transaction.atomic():
+        locked = uploads.select_for_update().get()
+        if locked.finalized_at:
+            asset = locked.media_asset
+            if asset is None:
+                raise ValidationError("This upload was already finalized. Its media asset no longer exists.")
+            # Repair an old interrupted upload without duplicating a queued or running job.
+            if (
+                asset.processing_status == MediaAsset.ProcessingStatus.PENDING
+                and not Task.objects.get_task(process_media_asset.name, args=[str(asset.pk)]).exists()
+            ):
+                _queue_processing(asset)
+            return asset
+
+        if inspected is None or locked.expires_at < timezone.now():
+            raise ValidationError("This upload request has expired. Request a new one.")
+        asset = register_uploaded_asset(
+            pending=locked,
+            inspected=inspected,
+            uploaded_by=uploaded_by,
+            folder=folder,
+            alt_text=alt_text,
+            title=title,
+            tags=tags,
+        )
+        locked.finalized_at = timezone.now()
+        locked.media_asset = asset
+        locked.save(update_fields=["finalized_at", "media_asset"])
+        return asset
+
+
+@transaction.atomic
 def create_version(asset, file, change_description, created_by):
-    """Create a new version of an asset."""
+    """Reserve an edit number and freeze its input without replacing the active file."""
+    asset = MediaAsset.objects.select_for_update().get(pk=asset.pk)
     latest = asset.versions.order_by("-version_number").first()
-    next_version = (latest.version_number + 1) if latest else 1
-
-    version = MediaAssetVersion(
+    return MediaAssetVersion.objects.create(
         media_asset=asset,
-        version_number=next_version,
-        file=file,
-        change_description=change_description,
-        file_size=file.size if hasattr(file, "size") else 0,
+        version_number=latest.version_number + 1 if latest else 1,
+        file=asset.file if file is None else file,
+        file_size=asset.file_size,
+        filename=asset.filename,
+        mime_type=asset.mime_type,
         created_by=created_by,
+        change_description=change_description,
+        is_pending=True,
     )
+
+
+def _image_operations(changes):
+    """Build the worker payload and the matching version history description."""
+    operations = {}
+    parts = []
+    max_pixels = settings.MEDIA_LIBRARY_MAX_IMAGE_PIXELS
+    if changes.get("crop_x") not in (None, ""):
+        try:
+            crop = {key: int(changes[f"crop_{key}"]) for key in ("x", "y", "width", "height")}
+        except (KeyError, ValueError, TypeError) as exc:
+            raise ValidationError("Invalid crop parameters") from exc
+        if (
+            min(crop["x"], crop["y"]) < 0
+            or min(crop["width"], crop["height"]) <= 0
+            or crop["width"] * crop["height"] > max_pixels
+        ):
+            raise ValidationError("Invalid crop parameters")
+        operations["crop"] = crop
+        parts.append(f"Cropped to {crop['width']}x{crop['height']}")
+    if changes.get("rotate"):
+        try:
+            rotation = int(changes["rotate"])
+        except (ValueError, TypeError) as exc:
+            raise ValidationError("Invalid rotate parameter") from exc
+        if rotation not in (0, 90, 180, 270):
+            raise ValidationError("Invalid rotate parameter")
+        operations["rotate"] = rotation
+        parts.append(f"Rotated {rotation}deg")
+    if flip := changes.get("flip"):
+        if flip not in ("horizontal", "vertical"):
+            raise ValidationError("Invalid flip parameter")
+        operations["flip"] = flip
+        parts.append(f"Flipped {flip}")
+    if changes.get("resize_width") and changes.get("resize_height"):
+        try:
+            width = int(changes["resize_width"])
+            height = int(changes["resize_height"])
+        except (ValueError, TypeError) as exc:
+            raise ValidationError("Invalid resize parameters") from exc
+        if min(width, height) <= 0 or max(width, height) > 10000 or width * height > max_pixels:
+            raise ValidationError("Invalid resize parameters")
+        operations["resize"] = {"width": width, "height": height}
+        parts.append(f"Resized to {width}x{height}")
+    return operations, ", ".join(parts)
+
+
+@transaction.atomic
+def queue_asset_edit(asset, changes, created_by):
+    """Reserve the edit version and its task in the same database transaction."""
+    from .tasks import process_image_edit, process_video_trim
+
+    if asset.media_type in (MediaAsset.MediaType.IMAGE, MediaAsset.MediaType.GIF):
+        operations, description = _image_operations(changes)
+        if not operations:
+            return None
+        version = create_version(asset, file=None, change_description=description, created_by=created_by)
+        process_image_edit(str(version.pk), operations)
+        return version
+
+    if asset.media_type == MediaAsset.MediaType.VIDEO and "trim_start" in changes and "trim_end" in changes:
+        try:
+            start = float(changes["trim_start"])
+            end = float(changes["trim_end"])
+        except (ValueError, TypeError) as exc:
+            raise ValidationError("Invalid trim parameters") from exc
+        if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end):
+            raise ValidationError("Invalid trim parameters")
+        description = f"Trimmed to {start:.1f}s - {end:.1f}s"
+        version = create_version(asset, file=None, change_description=description, created_by=created_by)
+        process_video_trim(str(version.pk), start, end)
+        return version
+    return None
+
+
+def _affected_posts(asset):
+    from django.db.models import Q
+
+    from apps.composer.models import Post
+
+    key = str(asset.pk)
+    refs = (
+        Q(media_attachments__media_asset=asset)
+        | Q(platform_posts__platform_extra__thumbnail_asset_id=key)
+        | Q(platform_posts__platform_extra__cover_image_asset_id=key)
+    )
+    if connection.features.supports_json_field_contains:
+        refs |= Q(platform_posts__platform_specific_media__contains=[key])
+    else:
+        from apps.composer.models import PlatformPost
+
+        ids = [
+            pp.post_id
+            for pp in PlatformPost.objects.exclude(platform_specific_media=None)
+            if key in pp.media_override_ids
+        ]
+        refs |= Q(pk__in=ids)
+    return Post.objects.filter(pk__in=Post.objects.filter(refs).values("pk")).order_by("pk")
+
+
+def reserve_replacement_quota(asset, new_size):
+    """The quota counts active files. Only reserve growth under the upload lock."""
+    if asset.organization_id and new_size > asset.file_size:
+        _reserve_quota(asset.organization, new_size - asset.file_size)
+
+
+@transaction.atomic
+def promote_version(version):
+    """Publish a complete rendition and its metadata together. A late job never wins."""
+    from apps.composer.review import invalidate_review
+
+    asset = MediaAsset.objects.select_for_update().get(pk=version.media_asset_id)
+    if not asset.versions.filter(pk=version.pk, is_pending=True).exists():
+        return
+    version.is_pending = False
     version.save()
+    if asset.versions.filter(version_number__gt=version.version_number).exists():
+        return
 
+    reserve_replacement_quota(asset, version.file_size)
+    posts = list(_affected_posts(asset).select_for_update())
+    if any(p.platform_posts.filter(status="publishing").exists() for p in posts):
+        raise ProtectedAssetError()
+    if not asset.versions.filter(file=asset.file.name, is_pending=False).exists():
+        asset.versions.get_or_create(
+            version_number=0,
+            defaults=dict(
+                file=asset.file.name,
+                thumbnail=asset.thumbnail.name,
+                width=asset.width,
+                height=asset.height,
+                duration=asset.duration,
+                file_size=asset.file_size,
+                filename=asset.filename,
+                mime_type=asset.mime_type,
+                change_description="Original",
+            ),
+        )
     asset.current_version = version
-    asset.save(update_fields=["current_version", "updated_at"])
-    return version
-
-
-def restore_version(asset, version, restored_by):
-    """Restore a previous version by creating a new version from its file."""
-    new_version = create_version(
-        asset=asset,
-        file=version.file,
-        change_description=f"Restored from version {version.version_number}",
-        created_by=restored_by,
-    )
-    # Update asset's main file and metadata to match restored version
-    asset.file = version.file
-    asset.thumbnail = version.thumbnail
+    asset.processing_status = MediaAsset.ProcessingStatus.COMPLETED
+    asset.file = version.file.name
+    asset.thumbnail = version.thumbnail.name
     asset.file_size = version.file_size
-    asset.width = version.width
-    asset.height = version.height
+    asset.filename = version.filename or os.path.basename(version.file.name)
+    asset.mime_type = version.mime_type or asset.mime_type
+    asset.width = version.width or 0
+    asset.height = version.height or 0
     asset.duration = version.duration or 0
+    asset.processed_variants = {}
     asset.save(
         update_fields=[
+            "current_version",
+            "processing_status",
             "file",
             "thumbnail",
             "file_size",
+            "filename",
+            "mime_type",
             "width",
             "height",
             "duration",
+            "processed_variants",
             "updated_at",
         ]
     )
-    return new_version
+    for post in posts:
+        invalidate_review(post)
 
 
+@transaction.atomic
+def restore_version(asset, version, restored_by):
+    """Restore a completed historical file as a new, immutable revision."""
+    if version.media_asset_id != asset.pk or version.is_pending:
+        raise ValidationError("Choose a completed version of this asset.")
+    # An edit can promote before the upload worker has measured the
+    # original. Read that file's header, never the active rendition's size.
+    if asset.media_type in (MediaAsset.MediaType.IMAGE, MediaAsset.MediaType.GIF) and not (
+        version.width and version.height
+    ):
+        metadata = extract_image_metadata(version.file)
+        if not metadata.get("width") or not metadata.get("height"):
+            raise ValidationError("Cannot read the dimensions of this image version.")
+        version.width, version.height = metadata["width"], metadata["height"]
+    new = create_version(asset, version.file, f"Restored from version {version.version_number}", restored_by)
+    for field in ("thumbnail", "file_size", "width", "height", "duration", "filename", "mime_type"):
+        setattr(new, field, getattr(version, field))
+    promote_version(new)
+    asset.refresh_from_db()
+    return new
+
+
+@transaction.atomic
 def delete_asset(asset):
-    """Delete a media asset, checking for post references first."""
-    # Check for post references (placeholder for when posts app exists)
-    # When the composer/posts app is built, this will query:
-    # PostMedia.objects.filter(media_asset=asset, post__status="scheduled")
-    referencing_posts = _check_post_references(asset)
-    if referencing_posts:
-        raise ProtectedAssetError(referencing_posts)
+    """Check references first. Cascades and direct deletions share the post-commit cleanup."""
+    from apps.composer.review import invalidate_review
 
-    # Delete the file and thumbnail from storage
-    if asset.file:
-        asset.file.delete(save=False)
-    if asset.thumbnail:
-        asset.thumbnail.delete(save=False)
-
-    # Delete version files
-    for version in asset.versions.all():
-        if version.file:
-            version.file.delete(save=False)
-        if version.thumbnail:
-            version.thumbnail.delete(save=False)
-
+    posts = list(_affected_posts(asset).select_for_update())
+    references = _check_post_references(asset)
+    if references:
+        raise ProtectedAssetError(references)
+    for post in posts:
+        invalidate_review(post)
     asset.delete()
 
 
@@ -382,12 +620,12 @@ def _check_post_references(asset):
         scope = {"post__workspace__organization_id": asset.organization_id}
     own_media_rows = (
         PlatformPost.objects.filter(status__in=in_flight, **scope)
-        .filter(platform_specific_media__isnull=False)
         .select_related("post")
-        .only("platform_specific_media", "post__id", "post__caption")
+        .only("platform_specific_media", "platform_extra", "post__id", "post__caption")
     )
     for pp in own_media_rows:
-        if asset_id in pp.media_override_ids:
+        extra = pp.platform_extra or {}
+        if asset_id in [*pp.media_override_ids, extra.get("thumbnail_asset_id"), extra.get("cover_image_asset_id")]:
             posts.setdefault(pp.post_id, pp.post)
 
     return [{"id": str(post_id), "caption": (post.caption or "")[:80]} for post_id, post in posts.items()]
@@ -785,8 +1023,22 @@ def trim_video(input_path, output_path, start_seconds, end_seconds):
             str(start_seconds),
             "-to",
             str(end_seconds),
-            "-c",
-            "copy",
+            # Stream copy can succeed with zero frames when a requested clip
+            # lies between keyframes. Encode the selected range to a new MP4.
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
             "-y",
             str(output_path),
         ],
@@ -803,7 +1055,7 @@ ORPHANED_MEDIA_MIN_AGE_DAYS = 14
 
 
 def sweep_orphaned_media(
-    *, min_age_days=ORPHANED_MEDIA_MIN_AGE_DAYS, batch_size=100, dry_run=False, log=None, should_continue=None
+    *, min_age_days=ORPHANED_MEDIA_MIN_AGE_DAYS, batch_size=100, dry_run=True, log=None, should_continue=None
 ):
     """Detect and delete media assets not referenced by any post, idea, or template.
 
@@ -831,7 +1083,9 @@ def sweep_orphaned_media(
     referenced = _fk_referenced_asset_ids() | _json_referenced_asset_ids()
     emit(f"Referenced assets: {len(referenced)}")
 
-    orphaned_qs = MediaAsset.objects.filter(created_at__lt=cutoff).exclude(id__in=referenced)
+    orphaned_qs = MediaAsset.objects.filter(
+        created_at__lt=cutoff, workspace__isnull=False, is_starred=False, folder__isnull=True
+    ).exclude(id__in=referenced)
     orphaned_ids = list(orphaned_qs.values_list("id", flat=True))
     total = len(orphaned_ids)
     total_bytes = orphaned_qs.aggregate(total=Sum("file_size"))["total"] or 0
@@ -863,7 +1117,12 @@ def sweep_orphaned_media(
                 break
             try:
                 asset_info = f"{asset.id} ({asset.filename})"
-                delete_asset(asset)
+                with transaction.atomic():
+                    current = orphaned_qs.select_for_update().filter(pk=asset.pk).first()
+                    if not current or asset.pk in _fk_referenced_asset_ids() | _json_referenced_asset_ids():
+                        result["skipped"] += 1
+                        continue
+                    delete_asset(current)
                 result["deleted"] += 1
                 emit(f"Deleted: {asset_info}")
             except ProtectedAssetError:

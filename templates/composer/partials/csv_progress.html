@@ -30,6 +30,9 @@
     </p>
     {% endif %}
 
+    {% if not can_schedule_import and not review_required and created_count %}
+        <p>Dated posts were saved as drafts. Bulk scheduling requires direct publishing permission.</p>
+    {% endif %}
     {% if review_required and created_count > 0 %}
     <p class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2 mb-4 max-w-md mx-auto">
         This workspace requires approval, so dated posts were saved as drafts on their dates. Submit them for review to schedule them.

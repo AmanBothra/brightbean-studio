@@ -1,8 +1,4 @@
-import logging
-
 from django.apps import AppConfig
-
-logger = logging.getLogger(__name__)
 
 SYNC_INTERVAL_SECONDS = 3600  # hourly
 
@@ -25,19 +21,11 @@ class AnalyticsConfig(AppConfig):
     @staticmethod
     def _register_sync_task(sender, **kwargs):
         """Idempotently register the hourly analytics sync cron."""
-        try:
-            from background_task.models import Task
+        from apps.analytics.tasks import sync_all_account_analytics
+        from apps.common.background import register_recurring_task
 
-            from apps.analytics.tasks import sync_all_account_analytics
-
-            if not Task.objects.filter(verbose_name="sync_all_account_analytics").exists():
-                sync_all_account_analytics(
-                    repeat=SYNC_INTERVAL_SECONDS,
-                    verbose_name="sync_all_account_analytics",
-                )
-                logger.info(
-                    "Registered recurring analytics sync (every %ss)",
-                    SYNC_INTERVAL_SECONDS,
-                )
-        except Exception:
-            logger.debug("Skipping analytics sync registration (database not ready)")
+        register_recurring_task(
+            sync_all_account_analytics,
+            repeat=SYNC_INTERVAL_SECONDS,
+            verbose_name="sync_all_account_analytics",
+        )

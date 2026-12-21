@@ -84,7 +84,7 @@ A free hosted version is available at [brightbean.xyz/studio](https://brightbean
 
 ## Local development
 
-Use Python 3.14, PostgreSQL 16, Node.js 24 with npm, and FFmpeg with ffprobe.
+Use Python 3.14, PostgreSQL 16, Node.js 24 with npm, and FFmpeg with ffprobe and the libx264 encoder for precise video trimming.
 The web app and worker share PostgreSQL and the same media directory. Redis is optional.
 
 ### 1. Prepare the environment
@@ -137,7 +137,7 @@ example uses invite-only registration. Development email appears in the console.
 
 In separate terminals, activate `.venv` and run `python manage.py runserver`
 and `python manage.py run_studio_worker`. The worker handles publishing, inbox
-sync, analytics and media jobs. Use `make tailwind` while editing templates.
+sync, analytics, notification delivery and media jobs. Use `make tailwind` while editing templates.
 Visit [Mento Social](http://localhost:8000/) or [Admin](http://localhost:8000/admin/).
 The [health endpoint](http://localhost:8000/health/) checks the web process only.
 
@@ -157,6 +157,29 @@ The [health endpoint](http://localhost:8000/health/) checks the web process only
   Keep debug mode on loopback. Use a private staging deployment for integration tests.
 - Optional settings in [.env.example](.env.example) cover Google login, SMTP,
   Redis, Sentry, Unsplash, webhooks and hosted Intelligence.
+
+### Media retention and approvals
+
+The daily media scan reports unused files. It never removes saved uploads.
+Run `python manage.py cleanup_orphaned_media --once --dry-run` to inspect candidates.
+Only use `--once --apply` after reviewing the selection. Unreferenced uploads
+can still be valuable. Shared, starred and foldered assets are excluded.
+Deleting an asset or workspace queues storage cleanup after the database commits.
+Keep the worker running to process those jobs. It checks for remaining file references.
+
+A required internal review must finish before scheduling. In two-stage workspaces,
+a client signs off separately through the portal. Approval leaves the post
+awaiting scheduling. Editing reviewed copy, settings or media requires another review.
+
+| Action | Scheduling rule |
+| --- | --- |
+| Composer, one future time | Authors can schedule their own posts when review is optional or complete. Scheduling for others requires direct publishing permission and edit access. |
+| Calendar | Authors can move their own existing schedule to another future time. Promoting a draft or retrying a failed post requires direct publishing permission. |
+| Publish now, queues, recurring schedules, channel actions, REST and MCP | Direct publishing permission is required. Required review still applies. |
+| CSV imports | Dated rows remain drafts without direct publishing permission or when review is required. |
+
+Archiving prevents new writes and disables API access. Already scheduled work
+keeps its existing delivery dates. Unschedule posts before archiving if delivery should stop.
 
 ### Schedule a recurring post
 
@@ -239,7 +262,7 @@ Replace incoming forwarding headers with values from the proxy. Configure
 Review HSTS coverage for all subdomains before deploying. Confirm login, media
 uploads, the worker queue and scheduled jobs after each deployment.
 
-**One worker, reserved publishing capacity.** `run_studio_worker` runs one process with two task execution threads: one for publishing and publish confirmation, and one for inbox sync, analytics, health checks, media, and maintenance. It claims jobs only when their thread is available and keeps the existing database locks, retries, and repeating schedules. Task logs include dispatch delay and execution duration. The default dispatcher poll interval is one second (`--sleep`). With the shipped publisher and web concurrency limits, peak database demand is 17 connections, so allow headroom above that in your PostgreSQL connection budget.
+**One worker, reserved publishing capacity.** `run_studio_worker` runs one process with two task execution threads: one for publishing and publish confirmation, and one for inbox sync, analytics, health checks, media, notification delivery, and maintenance. It claims jobs only when their thread is available and keeps the existing database locks, retries, and repeating schedules. Task logs include dispatch delay and execution duration. The default dispatcher poll interval is one second (`--sleep`). With the shipped publisher and web concurrency limits, peak database demand is 17 connections, so allow headroom above that in your PostgreSQL connection budget.
 
 ### Restricting Sign-up
 
@@ -288,6 +311,32 @@ there.
 An unrecognised value stops the app at startup rather than falling back to
 a default — a typo that silently leaves sign-up open is the failure worth
 being loud about.
+
+## Services, signals and background workers
+
+- Call a service from the web view, API or MCP handler for a business action.
+  Services own validation, locking and state changes. Approval decisions and
+  publishing transitions stay explicit. Calendar recurrence uses the same
+  service when an editor saves a series and when the worker extends it.
+- Use Django signals for events shared across entry points. User creation
+  provisions the initial workspace in the same transaction. Signup resolves invitations.
+  Account changes can trigger analytics backfills or invalidate API key caches.
+  Deleting a recurrence rule withdraws future copies before its source disappears.
+  Bulk updates bypass save signals, so bulk operations must handle their own rules.
+- Keep `make worker` running. Media uploads, edits and individual outbound
+  notifications write task rows in the same PostgreSQL transaction as their
+  inputs. Workers see them after commit. A rollback removes both. Analytics
+  backfills persist a request before dispatch. The hourly sync retries missed
+  requests. Nested uploads use private staging until commit. The hourly sweep
+  removes abandoned staging objects after 24 hours.
+- In-app notifications appear immediately. The worker sends individual
+  notification emails and webhooks, checks the recipient's current preferences,
+  and retries transient failures. Workspace membership and access to
+  quoted comments are checked again before delivery, including in digests. The worker receives a delivery ID, so the queue
+  does not need a copy of the message or the webhook URL.
+- Register recurring jobs with `register_recurring_task` from a `post_migrate`
+  receiver. Keep task names stable across releases and restart workers when
+  deploying new task code.
 
 ## Project Structure
 
@@ -496,11 +545,23 @@ reply after 24 hours. Incoming media URLs may expire; open Instagram if an
 attachment cannot load. Outgoing media and new automated reply workflows are not
 included.
 
-### Instagram (Direct, via Instagram Login)
+### Instagram (Direct, via Unified Login or Instagram Login)
 
-The Instagram (Direct) connector uses the **Instagram API with Instagram Login** - a separate OAuth flow from the Facebook Login-based Instagram connector above. It works with **Professional** Instagram accounts (Business or Creator) **without** requiring a linked Facebook Page.
+Instagram (Direct) supports **Instagram API with Unified Login** for newer Meta apps, and the original Instagram Login flow for existing integrations. Both support professional accounts without requiring a linked Facebook Page.
+
+An Instagram professional account can be connected once per workspace. If it is already connected through another Instagram login method, Mento Social displays that existing channel instead of creating a second connection.
 
 > **Account-type requirement:** Personal Instagram accounts have no API access since the Instagram Basic Display API was retired on 2024-12-04. Users must convert their account to Professional first (free, in IG Settings → *Account type and tools* → *Switch to professional account*).
+
+For apps with **API setup with Unified login**:
+
+1. Create or select an Instagram-compatible login configuration with Instagram assets and the required `instagram_basic`, `instagram_content_publish`, `instagram_manage_comments`, `instagram_manage_messages`, and `instagram_manage_insights` permissions.
+2. Register `{APP_URL}/social-accounts/callback/instagram_login/` and, for public connection links, `{APP_URL}/onboarding/connect/callback/instagram_login/`.
+3. Configure the existing Meta app's Instagram webhook object at `{APP_URL}/webhooks/facebook/` with `FACEBOOK_WEBHOOK_VERIFY_TOKEN` and subscribe to `comments` and `messages`.
+4. Set `PLATFORM_INSTAGRAM_UNIFIED_CONFIG_ID` in `.env`. The connector uses `PLATFORM_FACEBOOK_APP_ID` and `PLATFORM_FACEBOOK_APP_SECRET`, discovers the client's granted Instagram assets, and stores the issued token with each connected account. Restart the application and worker after updating deployment configuration.
+5. Test with an Instagram Tester. External client connections require the relevant Advanced Access approvals and live app mode.
+
+For existing apps that still provide **API setup with Instagram Login**, use the original steps below. Existing connections retain their login mode.
 
 1. In the same Meta app, go to **Use cases** and add the **"Instagram API"** use case
 2. Under **API setup with Instagram Login**, note your **Instagram App ID** and **Instagram App Secret** (these are different from your Facebook App ID/Secret)

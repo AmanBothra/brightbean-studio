@@ -13,7 +13,12 @@ def _get_provider_for_platform(platform: str, org_id, **extra_credentials):
     from providers import get_provider
 
     # .env is dominant; admin-entered org credentials are the fallback.
-    credentials = resolve_platform_credentials(platform, org_id)
+    mode = extra_credentials.get("instagram_login_mode")
+    credentials = (
+        resolve_platform_credentials(platform, org_id, instagram_login_mode=mode)
+        if mode
+        else resolve_platform_credentials(platform, org_id)
+    )
 
     if extra_credentials:
         credentials = {**credentials, **extra_credentials}

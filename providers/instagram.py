@@ -625,6 +625,15 @@ class InstagramProvider(SocialProvider):
             poll_state=self.credentials.get("meta_dm_poll_state"),
         )
 
+    def get_dm_user_profile(self, access_token: str, peer_id: str) -> dict:
+        return self._request(
+            "GET",
+            f"{BASE_URL}/{peer_id}",
+            access_token=access_token,
+            params={"fields": "id,name,username,profile_pic"},
+            timeout=10,
+        ).json()
+
     def reply_to_message(
         self, access_token: str, message_id: str, text: str, extra: dict | None = None, *, human_agent: bool = False
     ) -> ReplyResult:
@@ -782,13 +791,24 @@ class InstagramProvider(SocialProvider):
         failures = []
         needs_reconnect = False
         try:
-            resp = self._request(
-                "POST",
-                f"{BASE_URL}/{account_id}/subscribed_apps",
-                access_token=access_token,
-                params={"subscribed_fields": ",".join(INSTAGRAM_WEBHOOK_FIELDS)},
-            )
-            if not resp.json().get("success"):
+            if self.credentials.get("preserve_instagram_subscription") and self.credentials.get("client_id"):
+                subscribed = merge_page_message_subscription(
+                    self._request,
+                    base_url=BASE_URL,
+                    page_id=account_id,
+                    access_token=access_token,
+                    app_id=self.credentials["client_id"],
+                    required_fields=INSTAGRAM_WEBHOOK_FIELDS,
+                )
+            else:
+                resp = self._request(
+                    "POST",
+                    f"{BASE_URL}/{account_id}/subscribed_apps",
+                    access_token=access_token,
+                    params={"subscribed_fields": ",".join(INSTAGRAM_WEBHOOK_FIELDS)},
+                )
+                subscribed = bool(resp.json().get("success"))
+            if not subscribed:
                 failures.append("Comment/mention notifications were not enabled.")
         except Exception as exc:
             needs_reconnect |= meta_subscription_needs_reconnect(exc)

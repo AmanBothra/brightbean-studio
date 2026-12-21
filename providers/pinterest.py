@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import time
 from urllib.parse import urlencode
 
 from .base import SocialProvider
@@ -204,7 +205,7 @@ class PinterestProvider(SocialProvider):
             payload["alt_text"] = alt_text[:500]
 
         # Determine media source
-        is_video = content.extra.get("is_video", False)
+        is_video = content.is_video() or (not content.media_types and content.extra.get("is_video", False))
 
         if is_video:
             return self._publish_video_pin(access_token, content, payload)
@@ -261,27 +262,46 @@ class PinterestProvider(SocialProvider):
         media_id = media_body.get("media_id", "")
         upload_url = media_body.get("upload_url")
 
-        if upload_url and content.media_files:
-            # Step 2: Upload video binary, streamed from disk rather than read
-            # into memory (see the same change in the TikTok/YouTube providers).
-            video_path = content.media_files[0]
-            with open(video_path, "rb") as video:
-                self._request(
-                    "PUT",
-                    upload_url,
-                    headers={
-                        "Content-Type": "video/mp4",
-                        "Content-Length": str(os.path.getsize(video_path)),
-                    },
-                    data=video,
-                    timeout=120.0,
-                )
+        if not media_id or not upload_url or not content.media_files:
+            raise PublishError("Missing Pinterest video file or upload details.", platform=self.platform_name)
+
+        # Upload using the signed form from /media. Only API calls get a bearer token.
+        path = content.media_files[0]
+        with open(path, "rb") as video:
+            self._request(
+                "POST",
+                upload_url,
+                data=media_body.get("upload_parameters", {}),
+                files={"file": (os.path.basename(path), video, "video/mp4")},
+                timeout=120.0,
+            )
+
+        def ready():
+            result = self._request("GET", f"{API_BASE}/media/{media_id}", access_token=access_token).json()
+            if result.get("status") == "failed":
+                raise PublishError("Pinterest rejected the video.", platform=self.platform_name, retryable=False)
+            return result.get("status") == "succeeded"
+
+        self._poll_until(
+            ready,
+            deadline=time.monotonic() + 120,
+            interval=3,
+            on_timeout=lambda: PublishError("Pinterest video processing timed out.", platform=self.platform_name),
+            should_stop=content.should_stop,
+        )
 
         # Step 3: Create pin referencing media_id
         payload["media_source"] = {
             "source_type": "video_id",
             "media_id": media_id,
         }
+        if cover := content.extra.get("cover_image_file"):
+            with open(cover, "rb") as image:
+                data = image.read()
+            payload["media_source"]["cover_image_data"] = base64.b64encode(data).decode("ascii")
+            payload["media_source"]["cover_image_content_type"] = (
+                "image/png" if data.startswith(b"\x89PNG") else "image/jpeg"
+            )
         resp = self._request(
             "POST",
             f"{API_BASE}/pins",

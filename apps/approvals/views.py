@@ -56,7 +56,9 @@ def approve(request, workspace_id, post_id):
     comment_text = request.POST.get("comment", "")
 
     try:
-        moved = services.approve_post(post, request.user, workspace, comment_text)
+        moved = services.approve_post(
+            post, request.user, workspace, comment_text, stamp=request.POST.get("review_stamp")
+        )
     except ValueError as e:
         return _toast_response(tone="error", title="Couldn't approve", body=str(e))
 
@@ -142,7 +144,7 @@ def bulk_action(request, workspace_id):
         return _toast_response(tone="warn", title="No posts selected")
 
     if action == "approve":
-        results = services.bulk_approve(post_ids, request.user, workspace)
+        results = services.bulk_approve(post_ids, request.user, workspace, stamps=request.POST)
     elif action == "reject":
         comment_text = request.POST.get("comment", "")
         try:

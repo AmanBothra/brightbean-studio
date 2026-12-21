@@ -1,6 +1,11 @@
 {% for attachment in attachments %}
 <div class="mt-3 first:mt-0" data-inbox-attachment>
-    {% if not attachment.url %}
+    {% if attachment.type == 'ig_post' or attachment.type == 'post' or attachment.type == 'ig_reel' or attachment.type == 'reel' or attachment.type == 'story' or attachment.type == 'share' %}
+    <div class="text-sm">
+        <p class="font-medium">{% if attachment.type == 'ig_reel' or attachment.type == 'reel' %}Shared reel{% elif attachment.type == 'ig_post' or attachment.type == 'post' %}Shared post{% elif attachment.type == 'story' %}Shared story{% else %}Shared content{% endif %}</p>
+        {% if attachment.url %}<a href="{{ attachment.url }}" target="_blank" rel="noopener noreferrer" class="underline">Open shared content</a>{% else %}<p class="text-xs">Shared content unavailable.</p>{% endif %}
+    </div>
+    {% elif not attachment.url %}
     <p class="text-sm text-stone-500">{{ attachment.type|title }} attachment unavailable.</p>
     {% elif attachment.type == 'image' %}
     <a href="{{ attachment.url }}" target="_blank" rel="noopener noreferrer"><img src="{{ attachment.url }}" loading="lazy" referrerpolicy="no-referrer" alt="Incoming image attachment" class="max-h-64 max-w-full rounded-lg"></a>

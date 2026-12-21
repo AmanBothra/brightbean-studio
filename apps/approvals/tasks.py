@@ -101,9 +101,14 @@ def _process_stage(stage, status, threshold_hours, now):
 def _remind_reviewers(post):
     """Send reminder to workspace members with approve_posts permission."""
     workspace = post.workspace
-    memberships = WorkspaceMembership.objects.filter(
-        workspace=workspace,
-    ).select_related("user", "custom_role")
+    memberships = (
+        WorkspaceMembership.objects.filter(
+            workspace=workspace,
+            user__is_active=True,
+        )
+        .exclude(workspace_role="client")
+        .select_related("user", "custom_role")
+    )
 
     for membership in memberships:
         perms = membership.effective_permissions
@@ -115,6 +120,7 @@ def _remind_reviewers(post):
                 body=f'A post in {workspace.name} has been waiting for review: "{post.caption_snippet}"',
                 data={
                     "post_id": str(post.id),
+                    "stage": "pending_review",
                     "workspace_id": str(workspace.id),
                 },
             )
@@ -125,6 +131,7 @@ def _remind_clients(post):
     workspace = post.workspace
     client_memberships = WorkspaceMembership.objects.filter(
         workspace=workspace,
+        user__is_active=True,
         workspace_role=WorkspaceMembership.WorkspaceRole.CLIENT,
     ).select_related("user")
 
@@ -136,6 +143,7 @@ def _remind_clients(post):
             body=f"Content in {workspace.name} is waiting for your review.",
             data={
                 "post_id": str(post.id),
+                "stage": "pending_client",
                 "workspace_id": str(workspace.id),
             },
         )

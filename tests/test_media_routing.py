@@ -180,6 +180,7 @@ def test_public_prefixes_are_routed_with_debug_off(path):
     [
         "/media/comment_attachments/2026/09/private.png",
         "/media/csv_imports/leads.csv",
+        "/media/upload_staging/uncommitted.jpg",
         "/media/some_future_prefix/thing.bin",
     ],
 )

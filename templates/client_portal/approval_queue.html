@@ -27,7 +27,7 @@
 
         {% if decided_posts %}
         <div>
-            <h2 class="text-[0.75rem] font-bold uppercase tracking-wider mb-3" style="color: var(--text-tertiary);">Approved &amp; scheduled</h2>
+            <h2 class="text-[0.75rem] font-bold uppercase tracking-wider mb-3" style="color: var(--text-tertiary);">Approved or on hold</h2>
             <div class="space-y-4">
                 {% for post in decided_posts %}{% include "client_portal/_client_card.html" %}{% endfor %}
             </div>

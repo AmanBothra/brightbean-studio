@@ -8,7 +8,7 @@ from .models import REQUIRED_CREDENTIAL_KEYS, PlatformCredential, derive_is_conf
 _KEY_HINTS = {
     "facebook": "client_id, client_secret (app_id / app_secret also accepted), config_id (optional), human_agent_enabled (optional; true only after Meta approval)",
     "instagram": "client_id, client_secret (app_id / app_secret also accepted), config_id (optional), human_agent_enabled (optional; true only after Meta approval)",
-    "instagram_login": "client_id, client_secret (app_id / app_secret also accepted), human_agent_enabled (optional; true only after Meta approval)",
+    "instagram_login": "Unified Login: unified_config_id, unified_app_id, unified_app_secret; or Instagram Login: client_id, client_secret (app_id / app_secret also accepted), human_agent_enabled (optional; true only after Meta approval)",
     "threads": "client_id, client_secret (app_id / app_secret also accepted)",
     "pinterest": "client_id, client_secret (app_id / app_secret also accepted)",
     "tiktok": "client_key, client_secret  (note: client_key, NOT client_id)",

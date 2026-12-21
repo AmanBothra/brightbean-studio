@@ -214,6 +214,55 @@ def test_attachments_exclude_unsafe_urls_and_preserve_unavailable_media():
     ) == [{"type": "image", "url": ""}, {"type": "ephemeral", "url": ""}]
 
 
+def test_instagram_poll_requests_unsupported_flags_and_shared_content():
+    instance = provider()
+    stamp = "2026-10-12T10:00:00Z"
+    instance._request = MagicMock(
+        side_effect=[
+            response({"data": [{"id": "c"}]}),
+            response(
+                {
+                    "data": [
+                        {
+                            "id": "unsupported",
+                            "from": {"id": "customer"},
+                            "created_time": stamp,
+                            "is_unsupported": True,
+                        },
+                        {
+                            "id": "reel",
+                            "from": {"id": "customer"},
+                            "created_time": stamp,
+                            "shares": {"data": [{"type": "ig_reel", "url": "https://www.instagram.com/reel/example/"}]},
+                        },
+                        {
+                            "id": "story",
+                            "from": {"id": "customer"},
+                            "created_time": stamp,
+                            "story": {"mention": {"link": "https://www.instagram.com/stories/example/123/"}},
+                        },
+                        {
+                            "id": "facebook-share",
+                            "from": {"id": "customer"},
+                            "created_time": stamp,
+                            "shares": {"data": [{"link": "https://www.instagram.com/p/example/"}]},
+                        },
+                    ]
+                }
+            ),
+        ]
+    )
+    messages = instance._fetch_direct_messages("token")
+    fields = instance._request.call_args.kwargs["params"]["fields"]
+    assert "is_unsupported" in fields and "shares{id,name,description,type,url,link}" in fields
+    assert messages[0].extra["is_unsupported"] is True
+    assert messages[1].extra["attachments"] == [{"type": "ig_reel", "url": "https://www.instagram.com/reel/example/"}]
+    assert messages[2].extra["attachments"] == [
+        {"type": "story", "url": "https://www.instagram.com/stories/example/123/"}
+    ]
+    assert messages[3].extra["attachments"] == [{"type": "share", "url": "https://www.instagram.com/p/example/"}]
+
+
 def test_comment_high_water_mark_cannot_hide_an_older_dm():
     instance = provider()
     instance._request = MagicMock(

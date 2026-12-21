@@ -54,7 +54,6 @@ def create_comment(post, author, body, visibility, parent_id=None, attachment=No
     )
 
     # Parse @mentions and notify
-    workspace = post.workspace
     mentions = MENTION_REGEX.findall(body)
     if mentions:
         # Threaded under an internal comment counts as internal: clients never
@@ -63,7 +62,7 @@ def create_comment(post, author, body, visibility, parent_id=None, attachment=No
             visibility,
             parent_comment.visibility if parent_comment else None,
         )
-        _notify_mentions(mentions, post, author, workspace, body, internal=internal)
+        _notify_mentions(mentions, comment, internal=internal)
 
     return comment
 
@@ -174,12 +173,14 @@ def get_comments_for_post(post, user):
     return qs
 
 
-def _notify_mentions(mentions, post, author, workspace, body, *, internal=False):
+def _notify_mentions(mentions, comment, *, internal=False):
     """Send notifications to @mentioned workspace members.
 
     An ``internal`` comment never notifies a client: the notification quotes
     the body, which is exactly what the visibility filter keeps from them.
     """
+    post, author, body = comment.post, comment.author, comment.body
+    workspace = post.workspace
     # Build lookup of display names / email prefixes → user
     memberships = WorkspaceMembership.objects.filter(
         workspace=workspace,
@@ -205,6 +206,7 @@ def _notify_mentions(mentions, post, author, workspace, body, *, internal=False)
             notify(
                 user=target_user,
                 event_type=EventType.COMMENT_MENTION,
+                source_comment=comment,
                 title=f"{author.display_name} mentioned you",
                 body=f'In a comment on a post: "{body[:100]}"',
                 data={

@@ -39,19 +39,44 @@ def _account_provider(account, **overrides):
             "missing_scopes": account.missing_scopes,
             "messaging_access": account.messaging_access,
         }
+        unified_accounts = SocialAccount.objects.filter(
+            platform="instagram_login",
+            instagram_login_mode="unified",
+            account_platform_id=account.account_platform_id,
+            connection_status=SocialAccount.ConnectionStatus.CONNECTED,
+        ).select_related("workspace")
+        if any(_same_app(account, other) for other in unified_accounts):
+            extra["preserve_instagram_subscription"] = True
+    elif account.platform == "instagram_login":
+        extra = {
+            "ig_user_id": account.account_platform_id,
+            "instagram_login_mode": account.instagram_login_mode,
+            "instagram_business_id": account.instagram_business_id,
+            "missing_scopes": account.missing_scopes,
+            "messaging_access": account.messaging_access,
+        }
     return _get_provider_for_platform(account.platform, account.workspace.organization_id, **(extra | overrides))
 
 
 def _same_app(left, right):
     from apps.credentials.models import resolve_platform_credentials
 
-    left_creds = resolve_platform_credentials(left.platform, left.workspace.organization_id)
-    right_creds = resolve_platform_credentials(right.platform, right.workspace.organization_id)
-    left_id = left_creds.get("client_id") or left_creds.get("app_id")
-    right_id = right_creds.get("client_id") or right_creds.get("app_id")
+    def app_id(account):
+        if account.platform == "instagram_login":
+            creds = resolve_platform_credentials(
+                account.platform, account.workspace.organization_id, instagram_login_mode=account.instagram_login_mode
+            )
+            if account.instagram_login_mode == "unified":
+                return creds.get("unified_app_id")
+        else:
+            creds = resolve_platform_credentials(account.platform, account.workspace.organization_id)
+        return creds.get("client_id") or creds.get("app_id")
+
+    left_id = app_id(left)
+    right_id = app_id(right)
     if left_id and right_id:
         return str(left_id) == str(right_id)
-    return left.workspace.organization_id == right.workspace.organization_id
+    return left.platform == right.platform and left.workspace.organization_id == right.workspace.organization_id
 
 
 def _page_subscription_is_shared(account):
@@ -282,9 +307,14 @@ def _webhook_target_is_shared(account) -> bool:
     """
     if account.platform == "facebook" and _page_subscription_is_shared(account):
         return True
+    platforms = (
+        ("instagram", "instagram_login")
+        if account.platform in ("instagram", "instagram_login")
+        else (account.platform,)
+    )
     candidates = (
         SocialAccount.objects.filter(
-            platform=account.platform,
+            platform__in=platforms,
             connection_status=SocialAccount.ConnectionStatus.CONNECTED,
             account_platform_id=webhook_target(account),
         )

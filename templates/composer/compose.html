@@ -296,6 +296,7 @@
 {% block content %}
 <div class="composer-main flex flex-col flex-1"
      x-data="composerApp()"
+     @htmx:config-request.window="$event.detail.headers['X-Composer-Id'] = '{{ composer_id }}'"
      @keydown.meta.s.prevent="saveDraft()"
      @keydown.ctrl.s.prevent="saveDraft()">
 
@@ -334,6 +335,7 @@
               {# onFormSaved renders every failure inline, JSON or not, so the global toast would duplicate it. Element-scoped: nested controls (Clone, template picker) keep theirs. #}
               data-no-error-toast
               class="flex flex-col flex-1 min-h-0">
+            <input type="hidden" name="composer_id" value="{{ composer_id }}">
             <input type="hidden" name="selected_accounts" :value="selectedAccounts.join(',')">
             {% if account_scope %}
             <!-- Composer opened scoped to one account (?account=) — save endpoints
@@ -1693,15 +1695,15 @@
                             :class="selectedAccounts.length === 0 && 'opacity-50 cursor-not-allowed'"
                             class="inline-flex items-center gap-1.5 pl-2 sm:pl-3 pr-1.5 sm:pr-2 py-2 text-sm font-semibold text-brand-700 bg-brand-100 rounded-l-lg hover:bg-brand-200 border border-brand-200 border-r-0 transition-all duration-150 cursor-pointer">
                         <svg id="publish-mode-icon" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                        <span id="publish-mode-label" class="hidden sm:inline">Next available</span>
+                        <span id="publish-mode-label" class="hidden sm:inline">{% if can_publish %}Next available{% else %}Schedule{% endif %}</span>
                         <svg class="w-3 h-3 opacity-60" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"/></svg>
                     </button>
                     <!-- Action button (right) -->
-                    <button type="submit" id="publish-action-btn" name="action" value="add_to_queue"
+                    <button type="submit" id="publish-action-btn" name="action" value="{% if can_publish %}add_to_queue{% else %}schedule{% endif %}"
                             :disabled="selectedAccounts.length === 0"
                             :class="selectedAccounts.length === 0 && 'opacity-50 cursor-not-allowed'"
                             class="inline-flex items-center gap-1.5 pl-3 sm:pl-4 pr-3 sm:pr-5 py-2 text-sm font-semibold text-on-primary bg-brand-500 rounded-r-lg hover:bg-brand-600 border border-brand-500 hover:border-brand-600 shadow-sm transition-all duration-150 cursor-pointer">
-                        <span id="publish-action-label">Add to Queue</span>
+                        <span id="publish-action-label">{% if can_publish %}Add to Queue{% else %}Schedule Post{% endif %}</span>
                     </button>
 
                     <!-- Mode popover - positioned above -->
@@ -1709,6 +1711,7 @@
                             <!-- Main menu -->
                             <div id="publish-menu" class="p-1.5">
                                 <!-- Next Available -->
+                                {% if can_publish %}
                                 <button type="button" data-mode="add_to_queue" data-label="Next available" data-action-label="Add to Queue"
                                         data-icon="clock"
                                         class="publish-mode-option w-full flex items-start gap-3 px-3 py-2.5 rounded-lg hover:bg-stone-50 transition-colors text-left cursor-pointer">
@@ -1748,6 +1751,7 @@
                                 </button>
 
                                 <!-- Set Date and Time -->
+                                {% endif %}
                                 <button type="button" data-mode="schedule" data-label="Schedule" data-action-label="Schedule Post"
                                         data-icon="calendar"
                                         class="publish-mode-option w-full flex items-start gap-3 px-3 py-2.5 rounded-lg hover:bg-stone-50 transition-colors text-left cursor-pointer"
@@ -1878,9 +1882,9 @@
             {% endif %}
 
             <!-- Inline approval actions for reviewers -->
-            {% if can_approve and post.status == 'pending_review' or can_approve and post.status == 'pending_client' %}
+            {% if can_approve and post.status == 'pending_review' %}
             <div class="flex gap-2 mb-3 relative" x-data="{ showReviewComment: false, reviewComment: '' }">
-                <button hx-post="{% url 'approvals:approve' workspace_id=workspace.id post_id=post.id %}" hx-swap="none"
+                <button hx-post="{% url 'approvals:approve' workspace_id=workspace.id post_id=post.id %}" hx-vals='{"review_stamp": "{{ post.review_stamp }}"}' hx-swap="none"
                         class="px-3 py-1.5 text-xs font-semibold rounded-full bg-emerald-500 hover:bg-emerald-600 text-white transition-colors">Approve</button>
                 <button @click="showReviewComment = !showReviewComment" class="px-3 py-1.5 text-xs font-semibold rounded-full border border-stone-200 text-stone-600 hover:bg-stone-50 transition-colors">Request Changes</button>
                 <div x-show="showReviewComment" x-cloak class="absolute mt-9 z-10 bg-white rounded-lg shadow-lg border border-stone-200 p-3 w-80">
@@ -3100,7 +3104,7 @@ function composerApp() {
             const csrf = document.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
             fetch(url, {
                 method: 'POST',
-                headers: { 'X-CSRFToken': csrf, 'Content-Type': 'application/json' },
+                headers: { 'X-CSRFToken': csrf, 'Content-Type': 'application/json', 'X-Composer-Id': '{{ composer_id }}' },
                 body: JSON.stringify({ photos: Object.values(this.unsplashSelected) }),
             })
                 .then(r => r.json().then(data => ({ ok: r.ok, data })))
@@ -3498,6 +3502,7 @@ function composerApp() {
             // Upload with progress tracking
             const self = this;
             const formData = new FormData();
+            formData.append('composer_id', '{{ composer_id }}');
             formData.append('file', file);
             const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value
                 || document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '';

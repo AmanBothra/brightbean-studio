@@ -615,6 +615,7 @@ class TestUpdateApiKey:
                 expires_at=None,
             )
 
+    @pytest.mark.django_db(transaction=True)
     def test_update_busts_verify_token_cache(self, workspace, workspace_owner, social_account):
         from django.core.cache import cache as _cache
 
@@ -679,6 +680,7 @@ class TestTouchLastUsed:
         # IP did not change because no UPDATE was issued.
         assert issued.api_key.last_used_ip == "1.1.1.1"
 
+    @pytest.mark.django_db(transaction=True)
     def test_debounce_holds_when_called_via_cached_verify_token(self, workspace, workspace_owner, social_account):
         """Regression test for Codex P2 — the previous in-memory debounce
         gated on ``api_key.last_used_at``, which is frozen at row-cache
@@ -718,3 +720,54 @@ class TestTouchLastUsed:
         # DB is untouched between the two calls — debounce held.
         assert after["last_used_at"] == snapshot["last_used_at"]
         assert after["last_used_ip"] == "1.1.1.1"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("change", ["key", "account", "edit"])
+def test_commit_clears_a_concurrent_cache_refill(workspace, workspace_owner, social_account, change):
+    from django.core.cache import cache
+    from django.db import transaction
+
+    issued = services.issue_api_key(
+        workspace=workspace,
+        issued_by=workspace_owner.user,
+        social_accounts=[social_account],
+        name="concurrent edit",
+        permissions=["create_posts"],
+    )
+    key = issued.api_key
+    cache_key = services._active_cache_key(key.lookup_prefix)
+    old = services.verify_token(issued.plaintext_token)
+    assert cache.get(cache_key) is not None
+    with transaction.atomic():
+        if change == "key":
+            key.delete()
+        elif change == "account":
+            social_account.delete()
+        else:
+            key.permissions = []
+            key.save(update_fields=["permissions"])
+        assert cache.get(cache_key) is None
+        cache.set(cache_key, old)
+    assert cache.get(cache_key) is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_rolled_back_grants_never_enter_the_cache(workspace, workspace_owner, social_account):
+    from django.core.cache import cache
+    from django.db import transaction
+
+    issued = services.issue_api_key(
+        workspace=workspace,
+        issued_by=workspace_owner.user,
+        social_accounts=[social_account],
+        name="rollback",
+        permissions=[],
+    )
+    with transaction.atomic():
+        issued.api_key.permissions = ["create_posts"]
+        issued.api_key.save(update_fields=["permissions"])
+        assert services.verify_token(issued.plaintext_token).permissions == ["create_posts"]
+        assert cache.get(services._active_cache_key(issued.api_key.lookup_prefix)) is None
+        transaction.set_rollback(True)
+    assert services.verify_token(issued.plaintext_token).permissions == []

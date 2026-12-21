@@ -7,8 +7,9 @@
         {% if item.body %}<p class="text-[14px] leading-relaxed whitespace-pre-wrap break-words">{{ item.body }}</p>{% endif %}
         {% if item.extra.is_deleted %}
         <p class="text-sm text-stone-500 italic">This message was deleted by its sender.</p>
-        {% elif item.extra.is_unsupported %}
-        <p class="text-sm text-stone-500 italic">This message contains media Instagram cannot provide.</p>
+        {% elif not item.body and not item.attachments %}
+        <p class="text-sm text-stone-500 italic">{% if item.extra.is_unsupported %}This message is unsupported by the platform's API.{% else %}Message content unavailable.{% endif %}</p>
+        {% if item.platform == 'instagram' or item.platform == 'instagram_login' %}<a class="text-xs underline" href="https://www.instagram.com/direct/inbox/" target="_blank" rel="noopener noreferrer">View in Instagram</a>{% endif %}
         {% endif %}
         {% include "inbox/partials/_message_attachments.html" with attachments=item.attachments %}
     </div>
@@ -21,7 +22,10 @@
 <div class="flex justify-end">
     <div class="max-w-[75%] min-w-0 rounded-2xl {% if starts_group %}rounded-tr-md{% endif %} px-3.5 py-2 text-on-primary" style="background: var(--primary);" title="{{ timestamp|date:'N j, Y g:i A' }}">
         {% if item.body %}<p class="text-[14px] leading-relaxed whitespace-pre-wrap break-words">{{ item.body }}</p>{% endif %}
-        {% if item.extra.is_deleted %}<p class="text-sm italic">This message was deleted by its sender.</p>{% elif item.extra.is_unsupported %}<p class="text-sm italic">This message contains media Instagram cannot provide.</p>{% endif %}
+        {% if item.extra.is_deleted %}<p class="text-sm italic">This message was deleted by its sender.</p>{% elif not item.body and not item.attachments %}
+        <p class="text-sm italic">{% if item.extra.is_unsupported %}This message is unsupported by the platform's API.{% else %}Message content unavailable.{% endif %}</p>
+        {% if item.platform == 'instagram' or item.platform == 'instagram_login' %}<a class="text-xs underline" href="https://www.instagram.com/direct/inbox/" target="_blank" rel="noopener noreferrer">View in Instagram</a>{% endif %}
+        {% endif %}
         {% include "inbox/partials/_message_attachments.html" with attachments=item.attachments %}
     </div>
 </div>

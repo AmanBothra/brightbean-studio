@@ -269,6 +269,10 @@ class SocialProvider(ABC):
         """Fetch inbox messages (comments, mentions, DMs)."""
         raise NotImplementedError(f"{self.platform_name} does not support inbox")
 
+    def get_dm_user_profile(self, access_token: str, peer_id: str) -> dict:
+        """Fetch the profile of a customer in a DM conversation."""
+        raise NotImplementedError(f"{self.platform_name} does not support DM user profiles")
+
     def reply_to_message(
         self,
         access_token: str,

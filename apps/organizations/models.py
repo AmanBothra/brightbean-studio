@@ -74,7 +74,7 @@ class Organization(models.Model):
           anyway, but the delete_user path wouldn't).
         """
         from apps.accounts.models import User
-        from apps.accounts.signals import provision_organization_and_workspace
+        from apps.accounts.services import provision_organization_and_workspace
         from apps.members.models import OrgMembership
         from apps.workspaces.models import Workspace
 

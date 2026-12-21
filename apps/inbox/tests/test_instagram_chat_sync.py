@@ -1,5 +1,6 @@
 """Instagram history, outgoing messages and manual workspace sync."""
 
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -10,11 +11,13 @@ from django.utils import timezone
 
 from apps.inbox.conversations import build_dm_conversation_thread, collapse_dm_conversations
 from apps.inbox.models import InboxMessage, InboxReply, InboxSLAConfig
+from apps.inbox.profiles import due_instagram_profiles
 from apps.inbox.reply_policy import reply_eligibility
-from apps.inbox.tasks import InboxSyncEngine
+from apps.inbox.tasks import InboxSyncEngine, refresh_instagram_dm_profiles
 from apps.inbox.webhooks import _handle_facebook_messaging
 from apps.members.models import WorkspaceMembership
 from apps.social_accounts.models import SocialAccount
+from providers.exceptions import APIError
 from providers.facebook import FacebookProvider
 from providers.instagram_login import InstagramLoginProvider
 from providers.types import InboxMessage as ProviderMessage
@@ -28,6 +31,147 @@ def instagram(inbox_account):
     inbox_account.connection_status = SocialAccount.ConnectionStatus.CONNECTED
     inbox_account.save()
     return inbox_account
+
+
+def test_instagram_profile_backfill_and_new_webhook_reuse_identity(instagram):
+    peer = "123456789"
+    prior = InboxMessage.objects.create(
+        workspace=instagram.workspace,
+        social_account=instagram,
+        platform_message_id="prior",
+        sender_name="customer.name",
+        sender_handle=peer,
+        message_type="dm",
+        received_at=timezone.now(),
+        body="Earlier message",
+        extra={"sender_username": "customer.name"},
+    )
+    with patch.object(InboxSyncEngine, "_notify_new_message"):
+        _handle_facebook_messaging(instagram, {"sender": {"id": peer}, "message": {"mid": "new", "text": "Hi"}})
+    newest = InboxMessage.objects.get(social_account=instagram, platform_message_id="new")
+    assert newest.sender_name == "customer.name"
+    assert newest.display_handle == "customer.name"
+    avatar = "https://cdn.example/avatar?signature=" + "a" * 600
+    provider = MagicMock()
+    provider.get_dm_user_profile.return_value = {
+        "id": peer,
+        "username": "customer.name",
+        "name": "Customer Name",
+        "profile_pic": avatar,
+    }
+    with patch("apps.inbox.tasks.get_provider", return_value=provider):
+        refresh_instagram_dm_profiles.now(str(instagram.pk), peer)
+        refresh_instagram_dm_profiles.now(str(instagram.pk), peer)
+    provider.get_dm_user_profile.assert_called_once_with(instagram.oauth_access_token, peer)
+    for message in (prior, newest):
+        message.refresh_from_db()
+        assert message.sender_name == "Customer Name"
+        assert message.display_handle == "customer.name"
+        assert message.sender_avatar_url == avatar and message.sender_handle == peer
+    InboxSyncEngine()._upsert_message(
+        instagram,
+        ProviderMessage(
+            platform_message_id="new",
+            sender_id=peer,
+            sender_name="customer.name",
+            text="Hi",
+            timestamp=newest.received_at,
+            message_type="dm",
+            extra={"sender_username": "customer.name"},
+        ),
+        notify=False,
+    )
+    newest.refresh_from_db()
+    assert newest.sender_name == "Customer Name" and newest.sender_avatar_url == avatar
+    with patch.object(InboxSyncEngine, "_notify_new_message"):
+        _handle_facebook_messaging(instagram, {"sender": {"id": peer}, "message": {"mid": "next", "text": "Again"}})
+    following = InboxMessage.objects.get(social_account=instagram, platform_message_id="next")
+    assert following.sender_name == "Customer Name" and following.sender_avatar_url == avatar
+    assert following.sender_profile_url == "https://www.instagram.com/customer.name/"
+
+
+def test_new_inbound_message_retries_profile_after_consent_denial(instagram):
+    peer = "123456789"
+    InboxMessage.objects.create(
+        workspace=instagram.workspace,
+        social_account=instagram,
+        platform_message_id="old",
+        sender_name="customer.name",
+        sender_handle=peer,
+        message_type="dm",
+        received_at=timezone.now(),
+    )
+    provider = MagicMock()
+    provider.get_dm_user_profile.side_effect = APIError(
+        "Consent required", status_code=403, raw_response={"error": {"code": 230}}
+    )
+    with patch("apps.inbox.tasks.get_provider", return_value=provider):
+        refresh_instagram_dm_profiles.now(str(instagram.pk), peer)
+    assert not due_instagram_profiles(instagram, peer).exists()
+    with patch.object(InboxSyncEngine, "_notify_new_message"):
+        _handle_facebook_messaging(instagram, {"sender": {"id": peer}, "message": {"mid": "new-consent", "text": "Hi"}})
+    assert due_instagram_profiles(instagram, peer).exists()
+
+
+def test_incomplete_history_response_preserves_webhook_content(instagram):
+    now = timezone.now()
+    engine = InboxSyncEngine()
+    message = ProviderMessage(
+        platform_message_id="shared-content",
+        sender_id="customer",
+        sender_name="Customer",
+        text="A message",
+        timestamp=now,
+        message_type="dm",
+        extra={"attachments": [{"type": "ig_reel", "url": "https://www.instagram.com/reel/example/"}]},
+    )
+    engine._upsert_message(instagram, message, notify=False)
+    message = replace(message, text="", extra={"attachments": [], "is_unsupported": True})
+    engine._upsert_message(instagram, message, notify=False)
+    stored = InboxMessage.objects.get(social_account=instagram, platform_message_id="shared-content")
+    assert stored.body == "A message"
+    assert stored.attachments[0]["type"] == "ig_reel"
+    message.extra["is_deleted"] = True
+    engine._upsert_message(instagram, message, notify=False)
+    stored.refresh_from_db()
+    assert stored.body == "" and not stored.attachments
+
+
+def test_unified_channel_reuses_previous_message_id_on_webhook_and_poll(instagram):
+    instagram.instagram_login_mode = "unified"
+    instagram.save(update_fields=["instagram_login_mode"])
+    now = timezone.now()
+    message = InboxMessage.objects.create(
+        social_account=instagram,
+        workspace=instagram.workspace,
+        platform_message_id="unified-id",
+        message_type="dm",
+        sender_handle="customer",
+        sender_name="Customer",
+        body="Hello",
+        received_at=now,
+        extra={"previous_platform_message_id": "facebook-id"},
+    )
+    with patch.object(InboxSyncEngine, "_notify_new_message") as notify:
+        _handle_facebook_messaging(
+            instagram, {"sender": {"id": "customer"}, "message": {"mid": "facebook-id", "text": "Hello"}}
+        )
+        InboxSyncEngine()._upsert_message(
+            instagram,
+            ProviderMessage(
+                platform_message_id="facebook-id",
+                sender_id="customer",
+                sender_name="Customer",
+                text="Hello",
+                timestamp=now,
+                message_type="dm",
+                extra={},
+            ),
+        )
+        notify.assert_not_called()
+    assert InboxMessage.objects.filter(social_account=instagram).count() == 1
+    message.refresh_from_db()
+    assert message.platform_message_id == "unified-id"
 
 
 @pytest.mark.parametrize("platform", ["instagram_login", "facebook"])

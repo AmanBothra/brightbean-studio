@@ -1406,6 +1406,7 @@
                 <h3 class="text-base font-semibold text-stone-900 mb-4">Create workspace</h3>
                 <form method="post" action="{% url 'workspaces:create' %}">
                     {% csrf_token %}
+            <input type="hidden" name="organization_id" value="{{ request.org.id }}">
                     <input type="text" name="name" x-ref="newWsName" required placeholder="Workspace name"
                            class="form-input-styled w-full mb-4">
                     <div class="flex justify-end gap-2">

@@ -1,5 +1,5 @@
 from django.apps import AppConfig
-from django.db.models.signals import post_migrate, pre_delete
+from django.db.models.signals import post_migrate
 
 
 class CalendarConfig(AppConfig):
@@ -8,11 +8,9 @@ class CalendarConfig(AppConfig):
     verbose_name = "Content Calendar"
 
     def ready(self):
-        from .models import RecurrenceRule
-        from .tasks import stop_deleted_series
+        from . import signals  # noqa: F401
 
         post_migrate.connect(self._register_tasks, sender=self)
-        pre_delete.connect(stop_deleted_series, sender=RecurrenceRule)
 
     @staticmethod
     def _register_tasks(sender, **kwargs):

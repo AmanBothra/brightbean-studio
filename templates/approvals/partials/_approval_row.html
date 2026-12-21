@@ -8,6 +8,7 @@ can_approve, display_timezone, and the parent Alpine scope (selectedPosts, diffO
      x-data="{ expanded: false, panel: null, comment: '' }">
     <div class="flex items-start gap-3 p-4">
         {% if can_approve and post.is_actionable %}
+        <input type="hidden" class="review-stamp" name="review_{{ post.id }}" value="{{ post.review_stamp }}">
         <input type="checkbox" :value="'{{ post.id }}'" x-model="selectedPosts"
                class="mt-1.5 w-4 h-4 rounded border-stone-300 cursor-pointer flex-shrink-0" style="accent-color: var(--primary);">
         {% endif %}
@@ -53,7 +54,7 @@ can_approve, display_timezone, and the parent Alpine scope (selectedPosts, diffO
 
             {# expanded preview #}
             <div x-show="expanded" x-cloak class="mt-3 pt-3 border-t border-stone-100 anim-collapse">
-                <p class="text-[0.8125rem] text-stone-600 whitespace-pre-wrap mb-3">{{ post.caption }}</p>
+        {% include "approvals/partials/_channel_copy.html" %}
                 {% if post.channel_media %}
                 {# Some channels publish their own media: show what each one sends. #}
                 <div class="mb-3 space-y-2">
@@ -120,7 +121,7 @@ can_approve, display_timezone, and the parent Alpine scope (selectedPosts, diffO
         {# right-hand actions #}
         {% if can_approve and post.is_actionable %}
         <div class="flex items-center gap-1.5 flex-shrink-0">
-            <button hx-post="{% url 'approvals:approve' workspace_id=workspace.id post_id=post.id %}" hx-swap="none"
+            <button hx-post="{% url 'approvals:approve' workspace_id=workspace.id post_id=post.id %}" hx-vals='{"review_stamp": "{{ post.review_stamp }}"}' hx-swap="none"
                     class="px-3 py-1.5 text-[0.8125rem] font-semibold rounded-full bg-emerald-500 hover:bg-emerald-600 text-white transition-colors">Approve</button>
             <button @click="panel = panel ? null : 'changes'"
                     class="px-3 py-1.5 text-[0.8125rem] font-semibold rounded-full border transition-colors"

@@ -490,6 +490,8 @@ class PlatformPost(models.Model):
         help_text="JSON list of media asset IDs with platform-specific ordering/cropping.",
     )
     platform_specific_first_comment = models.TextField(blank=True, null=True)
+    # Digest of the effective copy, settings and stored media seen by the reviewer.
+    reviewed_revision = models.CharField(max_length=64, blank=True, default="", editable=False)
     platform_extra = models.JSONField(
         default=dict,
         blank=True,

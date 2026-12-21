@@ -225,7 +225,9 @@ def _youtube_account(workspace, *, expires_in=None):
 
 
 @pytest.mark.django_db
-def test_youtube_inbox_preflight_refresh_does_not_queue_analytics_backfill(workspace):
+def test_youtube_inbox_preflight_refresh_does_not_queue_analytics_backfill(
+    workspace, django_capture_on_commit_callbacks
+):
     account = _youtube_account(workspace, expires_in=timedelta(minutes=2))
     provider = MagicMock()
     provider.refresh_token.return_value = OAuthTokens(access_token="fresh-token", expires_in=3600)
@@ -234,6 +236,7 @@ def test_youtube_inbox_preflight_refresh_does_not_queue_analytics_backfill(works
     with (
         patch("apps.inbox.tasks.get_provider", return_value=provider),
         patch("apps.analytics.tasks.backfill_account_analytics") as backfill,
+        django_capture_on_commit_callbacks(execute=True),
     ):
         InboxSyncEngine().sync_all()
 

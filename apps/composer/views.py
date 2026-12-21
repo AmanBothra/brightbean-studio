@@ -26,13 +26,14 @@ from django.views.decorators.http import require_GET, require_POST
 
 from apps.calendar.forms import RecurrenceForm
 from apps.calendar.models import RecurrenceRule
-from apps.calendar.tasks import configure_series
+from apps.calendar.recurrence import configure_series
 from apps.common.validators import (
     is_safe_url,
     parse_and_truncate_tag_string,
     parse_and_truncate_youtube_tag_string,
     safe_xml_fromstring,
 )
+from apps.composer.review import content_snapshot, invalidate_if_changed, invalidate_review, review_stamp
 from apps.media_library.models import MediaAsset
 from apps.media_library.validators import ALLOWED_MIME_TYPES, get_accepted_file_types, sniff_mime
 from apps.members.decorators import membership_permissions, require_permission, require_post_edit
@@ -311,6 +312,8 @@ def _sync_platform_posts(request, post, workspace, initial_status=None):
             social_account=account,
             defaults=defaults,
         )
+        if pp.status in PlatformPost.PROTECTED_STATUSES:
+            continue
         override_title = request.POST.get(f"override_title_{acc_id}", "").strip()
         override_caption = request.POST.get(f"override_caption_{acc_id}", "").strip()
         override_comment = request.POST.get(f"override_comment_{acc_id}", "").strip()
@@ -605,15 +608,42 @@ _PUBLISH_COMMITTING_ACTIONS = frozenset(
 )
 
 
+def _selected_accounts(request, workspace):
+    ids = _parse_selected_account_ids(request.POST.get("selected_accounts", ""))
+    if SocialAccount.objects.filter(workspace=workspace, pk__in=ids).count() != len(set(ids)):
+        raise SuspiciousOperation("The selected accounts are unavailable in this workspace.")
+    return ids
+
+
+def _pending_key(request, workspace):
+    tab = request.headers.get("X-Composer-Id") or request.POST.get("composer_id")
+    if tab and not _is_valid_uuid(tab):
+        raise SuspiciousOperation("Invalid composer id")
+    return f"pending_media_{workspace.id}" + (f"_{tab}" if tab else "")
+
+
+def _pending_assets(request, workspace):
+    if not hasattr(request, "_composer_pending"):
+        ids = request.session.get(_pending_key(request, workspace), [])
+        assets = MediaAsset.objects.for_workspace_with_shared(workspace.id, workspace.organization_id).in_bulk(ids)
+        request._composer_pending = [assets[uuid.UUID(key)] for key in ids if uuid.UUID(key) in assets]
+    return request._composer_pending
+
+
+def _attach_pending(request, post, workspace):
+    assets = _pending_assets(request, workspace)
+    if assets:
+        position = post.media_attachments.aggregate(models.Max("position"))["position__max"]
+        for index, asset in enumerate(assets, start=0 if position is None else position + 1):
+            PostMedia.objects.get_or_create(post=post, media_asset=asset, defaults={"position": index})
+        key = _pending_key(request, workspace)
+        request._saved_pending = (key, request.session.pop(key))
+        request._composer_pending = []
+
+
 def _composer_media_types(request, post, workspace) -> set[str]:
-    """Usable media types on the post plus the uploads waiting to be attached."""
-    media_types = post_media_types(post)
-    # A post that has never been saved keeps its uploads in the session until
-    # save_post attaches them, after this check has run.
-    if post._state.adding:
-        pending_ids = request.session.get(f"pending_media_{workspace.id}", [])
-        media_types |= usable_media_types(MediaAsset.objects.filter(id__in=pending_ids, workspace=workspace))
-    return media_types
+    """Resolve the same ordered assets for validation and attachment."""
+    return post_media_types(post) | usable_media_types(_pending_assets(request, workspace))
 
 
 def _validate_required_media(request, post, workspace, action):
@@ -862,6 +892,7 @@ def compose(request, workspace_id, post_id=None):
             schedule_prefill_is_proposed = post.scheduled_at is None
         # One fetch serves selected ids, extras, and the status checks below.
         platform_post_list = list(post.platform_posts.select_related("social_account"))
+        post.review_stamp = review_stamp(platform_post_list, "pending_review")
         # Matched strictly: the scoped form renders and selects only this account,
         # so an unmatched ?account= must select nothing. The read-only gate below
         # reuses the same match but falls back to every child — see _gated_children.
@@ -901,13 +932,7 @@ def compose(request, workspace_id, post_id=None):
         media_attachments = []
         platform_extras = {}
 
-    # Clear any stale pending media from previous compose sessions.
-    # Each compose page load starts fresh; the upload flow re-populates
-    # the session as the user adds files.
-    from apps.media_library.models import MediaAsset
-
-    session_key = f"pending_media_{workspace.id}"
-    request.session.pop(session_key, None)
+    # Each composer page owns its pending uploads, even in two browser tabs.
     pending_assets = MediaAsset.objects.none()
 
     # Connected social accounts for this workspace
@@ -961,7 +986,7 @@ def compose(request, workspace_id, post_id=None):
     membership = request.workspace_membership
     perms = membership.effective_permissions if membership else {}
     can_publish = perms.get("publish_directly", False)
-    can_approve = perms.get("approve_posts", False)
+    can_approve = perms.get("approve_posts", False) and membership.workspace_role != "client"
     ws_role = membership.workspace_role if membership else None
     can_view_internal_notes = ws_role not in ("client", "viewer") if ws_role else True
 
@@ -1126,6 +1151,7 @@ def compose(request, workspace_id, post_id=None):
         "latest_feedback": latest_feedback,
         "post_comments": post_comments,
         "pending_assets": pending_assets,
+        "composer_id": uuid.uuid4(),
         "all_tags": all_tags,
         # When opened scoped to one account (?account=), the form only renders
         # that account — the save endpoints use this to leave siblings alone.
@@ -1178,86 +1204,6 @@ def _transition_post_children(post, target, *, allow_via_draft=True, only=None):
         except ValueError:
             skipped.append(pp)
     return moved, skipped
-
-
-# Instagram settings that change what goes out as much as the caption does: a
-# feed post turned Story, an invited co-author, the AI label, the Reel cover.
-_INSTAGRAM_REVIEWED_SETTINGS = ("post_type", "collaborators", "is_ai_generated", "video_cover_timestamp_ms")
-
-
-def _base_content_snapshot(post):
-    """Reviewable content used to detect edits to an approved post.
-
-    The shared text and each platform's own media (published in place of the
-    post's attachments, which already send the post back for review when they
-    change), plus each Instagram row's reviewed settings keyed by row.
-    Compare snapshots with ``_reviewable_content_changed``, not ``!=``.
-    """
-    own_media = (
-        sorted(
-            (str(pp.social_account_id), tuple(pp.media_override_ids))
-            for pp in post.platform_posts.filter(platform_specific_media__isnull=False).only(
-                "social_account_id", "platform_specific_media"
-            )
-            if pp.media_override_ids
-        )
-        if post.pk
-        else []
-    )
-    instagram = {
-        pp_id: tuple((key, (extra or {}).get(key)) for key in _INSTAGRAM_REVIEWED_SETTINGS)
-        for pp_id, extra in post.platform_posts.filter(
-            social_account__platform__in=("instagram", "instagram_login")
-        ).values_list("id", "platform_extra")
-    }
-    text = (post.title, post.caption, post.first_comment, tuple(post.tags or []), tuple(own_media))
-    return text, instagram
-
-
-def _reviewable_content_changed(post, orig):
-    """Whether ``post`` no longer matches the ``_base_content_snapshot`` ``orig``.
-
-    Instagram settings count only on rows that existed when ``orig`` was taken:
-    adding or removing a channel is not an edit to what was approved, as it
-    isn't for the text either.
-    """
-    if orig is None:
-        return False
-    orig_text, orig_instagram = orig
-    text, instagram = _base_content_snapshot(post)
-    if text != orig_text:
-        return True
-    return any(pp_id in instagram and instagram[pp_id] != settings for pp_id, settings in orig_instagram.items())
-
-
-def _revert_approved_to_review(post):
-    """Option A: editing an approved post's content sends it back for re-approval.
-
-    Silently reverts any ``approved`` children to ``pending_review`` so edited
-    content can't publish without a fresh review. (The explicit "Resubmit for
-    review" button additionally notifies reviewers; this is the safety net for
-    plain saves/autosaves.) Returns the reverted children.
-    """
-    reverted = []
-    for pp in post.platform_posts.all():
-        if pp.status == "approved" and pp.can_transition_to("pending_review"):
-            pp.transition_to("pending_review")
-            pp.save(update_fields=[*PlatformPost.TRANSITION_FIELDS, "updated_at"])
-            reverted.append(pp)
-    return reverted
-
-
-def _revert_if_content_changed(post, orig_content):
-    """Send approved children back for review when this save changed reviewable content.
-
-    ``orig_content`` is the ``_base_content_snapshot`` taken before the save
-    (``None`` for a new post). Returns the reverted children, so a publish
-    action in the same save can leave them out instead of scheduling the
-    just-edited, no-longer-approved content.
-    """
-    if not _reviewable_content_changed(post, orig_content):
-        return []
-    return _revert_approved_to_review(post)
 
 
 def _without_reverted(post, only, reverted):
@@ -1363,31 +1309,35 @@ def _recurrence_settings(request, post, start_date):
 @require_POST
 def save_post(request, workspace_id, post_id=None):
     """Commit the original schedule, its platform rows and all repeats together."""
-    if request.POST.get("action") == "schedule":
-        with transaction.atomic():
-            return _save_post(request, workspace_id, post_id)
-    return _save_post(request, workspace_id, post_id)
+    with transaction.atomic():
+        response = _save_post(request, workspace_id, post_id)
+        if response.status_code >= 400:
+            transaction.set_rollback(True)
+            # Restore session data consumed before a failed queue assignment.
+            if hasattr(request, "_saved_pending"):
+                key, ids = request._saved_pending
+                request.session[key] = ids
+        return response
 
 
 def _save_post(request, workspace_id, post_id):
     workspace = _get_workspace(request, workspace_id)
     action = request.POST.get("action", "save_draft")
     recurrence = None
+    _selected_accounts(request, workspace)
+    post_id = post_id or request.POST.get("_autosave_post_id") or None
     if post_id:
-        posts = Post.objects.select_for_update() if action == "schedule" else Post.objects.all()
-        post = get_object_or_404(posts, id=post_id, workspace=workspace)
-        # Enforce edit permissions: authors can edit their own, others need edit_others_posts
-        membership = request.workspace_membership
-        perms = membership.effective_permissions if membership else {}
-        if post.author != request.user and not perms.get("edit_others_posts", False):
-            raise PermissionDenied("You do not have permission to edit this post.")
+        if not _is_valid_uuid(str(post_id)):
+            raise Http404
+        post = get_object_or_404(Post.objects.select_for_update(), id=post_id, workspace=workspace)
+        require_post_edit(request, post)
         # Reject before the form binds, so an already-published post is never
         # mutated in memory. Catches every action, including the ``save_draft``
         # default a POST with no ``action`` falls back to.
         readonly_error = _readonly_rejection(request, post)
         if readonly_error is not None:
             return readonly_error
-        _orig_content = _base_content_snapshot(post)
+        _orig_content = content_snapshot(post)
         form = PostForm(request.POST, instance=post)
     else:
         _orig_content = None
@@ -1425,6 +1375,15 @@ def _save_post(request, workspace_id, post_id):
     # which is why we sync those before/after running it.
     pending_target = None  # what to transition existing children to after sync
     initial_status = "draft"  # default status for newly created PlatformPosts
+
+    # A single future slot on one's own post is the interactive author exception.
+    # Immediate, automatic, bulk and delegated scheduling require publish_directly.
+    if (
+        action in _DIRECT_SCHEDULE_ACTIONS
+        and not membership_permissions(request).get("publish_directly")
+        and (action != "schedule" or post.author_id != request.user.pk)
+    ):
+        raise PermissionDenied("You do not have permission to schedule this post.")
 
     if action == "schedule":
         aware_dt = _combine_schedule_dt(
@@ -1473,12 +1432,13 @@ def _save_post(request, workspace_id, post_id):
         # Queueing assigns real per-platform slots below — drop any proposal.
         post.proposed_publish_at = None
         post.save()
+        _attach_pending(request, post, workspace)
         # Ensure PlatformPost rows exist for every selected account before the
         # queue service writes per-platform scheduled_at values.
         _sync_platform_posts(request, post, workspace, initial_status="draft")
         # Edited approved content goes back for review before any slot is
         # written, as it does for Schedule / Publish Now below.
-        reverted = _revert_if_content_changed(post, _orig_content)
+        reverted = invalidate_if_changed(post, _orig_content)
         reverted_accounts = {pp.social_account_id for pp in reverted}
         queues = [q for q in queues if q.social_account_id not in reverted_accounts]
         # "Next Available" always places the post in the queue's soonest open
@@ -1519,9 +1479,10 @@ def _save_post(request, workspace_id, post_id):
         # Queueing assigns real per-platform slots below — drop any proposal.
         post.proposed_publish_at = None
         post.save()
+        _attach_pending(request, post, workspace)
         _sync_platform_posts(request, post, workspace, initial_status="draft")
         # Edited approved content goes back for review first (see add_to_queue above).
-        reverted = _revert_if_content_changed(post, _orig_content)
+        reverted = invalidate_if_changed(post, _orig_content)
         reverted_accounts = {pp.social_account_id for pp in reverted}
         queues = [q for q in queues if q.social_account_id not in reverted_accounts]
         try:
@@ -1548,8 +1509,10 @@ def _save_post(request, workspace_id, post_id):
         # Save post first so it has a PK, then delegate to approval service
         _capture_proposed_publish_at(post, post_id, workspace, form, clear_when_blank=False)
         post.save()
+        _attach_pending(request, post, workspace)
         # Sync platform posts before submitting
         _sync_platform_posts(request, post, workspace, initial_status="draft")
+        invalidate_if_changed(post, _orig_content)
         _save_version(post, request.user)
         from apps.approvals.services import submit_for_review
 
@@ -1567,7 +1530,9 @@ def _save_post(request, workspace_id, post_id):
         # Resubmit after changes requested or rejection
         _capture_proposed_publish_at(post, post_id, workspace, form, clear_when_blank=False)
         post.save()
+        _attach_pending(request, post, workspace)
         _sync_platform_posts(request, post, workspace, initial_status="draft")
+        invalidate_if_changed(post, _orig_content)
         _save_version(post, request.user)
         from apps.approvals.services import resubmit_post
 
@@ -1589,25 +1554,7 @@ def _save_post(request, workspace_id, post_id):
     # children are left as-is, new children default to draft via initial_status.
 
     post.save()
-
-    # Attach pending session media for new posts
-    if not post_id:
-        from apps.media_library.models import MediaAsset as _MediaAsset
-
-        session_key = f"pending_media_{workspace.id}"
-        pending_ids = request.session.get(session_key, [])
-        if pending_ids:
-            for idx, asset_id in enumerate(pending_ids):
-                try:
-                    asset = _MediaAsset.objects.get(id=asset_id, workspace=workspace)
-                    PostMedia.objects.get_or_create(
-                        post=post,
-                        media_asset=asset,
-                        defaults={"position": idx},
-                    )
-                except _MediaAsset.DoesNotExist:
-                    continue
-            del request.session[session_key]
+    _attach_pending(request, post, workspace)
 
     # Sync any new tags to the Tag model
     _sync_tags_to_model(workspace, post.tags)
@@ -1633,8 +1580,7 @@ def _save_post(request, workspace_id, post_id):
     # re-approval so edits can't publish un-reviewed. Run this BEFORE applying any
     # publish target — otherwise a schedule/publish_now in the *same* save would
     # push the just-edited (no-longer-approved) content straight to scheduled.
-    # Only ``approved`` children are reverted; anything else is a no-op.
-    reverted = _revert_if_content_changed(post, _orig_content)
+    reverted = invalidate_if_changed(post, _orig_content)
 
     # Move existing children to the requested target state (no-op for save_draft —
     # children that are already mid-workflow stay put). Children just reverted for
@@ -1721,6 +1667,7 @@ def _unschedule_drafted_child(pp):
 @login_required
 @require_permission("create_posts")
 @require_POST
+@transaction.atomic
 def transition_platform_post(request, workspace_id, post_id, platform_post_id):
     """Transition a single PlatformPost to a target editorial status.
 
@@ -1731,8 +1678,9 @@ def transition_platform_post(request, workspace_id, post_id, platform_post_id):
     ``publish_directly`` for scheduled.
     """
     workspace = _get_workspace(request, workspace_id)
+    get_object_or_404(Post.objects.select_for_update(), pk=post_id, workspace=workspace)
     pp = get_object_or_404(
-        PlatformPost.objects.select_related("post", "social_account"),
+        PlatformPost.objects.select_for_update(of=("self",)).select_related("post", "social_account"),
         id=platform_post_id,
         post_id=post_id,
         post__workspace=workspace,
@@ -1753,6 +1701,25 @@ def transition_platform_post(request, workspace_id, post_id, platform_post_id):
 
     if pp.status == target:
         return JsonResponse({"ok": True, "status": pp.status, "noop": True})
+
+    if target in {"approved", "changes_requested", "rejected", "pending_client", "on_hold"}:
+        from apps.approvals import services as approvals
+
+        actions = {
+            "approved": approvals.approve_post,
+            "changes_requested": approvals.request_changes,
+            "rejected": approvals.reject_post,
+        }
+        if target not in actions:
+            return JsonResponse({"error": "Use the approval workflow for this action."}, status=400)
+        try:
+            moved = actions[target](pp, request.user, workspace, request.POST.get("comment", ""))
+        except ValueError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+        if not moved:
+            return JsonResponse({"error": "This review stage is unavailable."}, status=400)
+        pp.refresh_from_db()
+        return JsonResponse({"ok": True, "status": pp.status, "platform_post_id": str(pp.id)})
 
     if target in ("scheduled", "publishing"):
         # A draft has not been through review. Where the workspace requires
@@ -1825,6 +1792,7 @@ _AUTOSAVE_MEDIA_STATUSES = frozenset({"draft", "changes_requested", "rejected"})
 @login_required
 @require_permission("create_posts")
 @require_POST
+@transaction.atomic
 def autosave(request, workspace_id, post_id=None):
     """Auto-save endpoint called every 30 seconds via HTMX.
 
@@ -1834,35 +1802,20 @@ def autosave(request, workspace_id, post_id=None):
     """
     workspace = _get_workspace(request, workspace_id)
 
-    is_new = False
+    selected_ids = _selected_accounts(request, workspace)
+    post_id = post_id or request.POST.get("_autosave_post_id", "").strip()
+    is_new = not post_id
     orig_content = None
     if post_id:
-        post = get_object_or_404(Post, id=post_id, workspace=workspace)
-        # Enforce edit permissions on existing posts
-        membership = request.workspace_membership
-        perms = membership.effective_permissions if membership else {}
-        if post.author != request.user and not perms.get("edit_others_posts", False):
-            raise PermissionDenied("You do not have permission to edit this post.")
-        # A published post is read-only: silently stop saving rather than
-        # overwriting live content every 30 seconds. This returns 200 with the
-        # indicator markup on purpose — the response swaps into #autosave-status,
-        # so a 4xx here would fire the global error toast on every tick.
+        if not _is_valid_uuid(str(post_id)):
+            raise Http404
+        post = get_object_or_404(Post.objects.select_for_update(), id=post_id, workspace=workspace)
+        require_post_edit(request, post)
         if _is_readonly_write(request, post):
             return HttpResponse('<span class="text-xs text-gray-400">Read-only — not saved</span>')
-        orig_content = _base_content_snapshot(post)
+        orig_content = content_snapshot(post)
     else:
-        # Check if a previous autosave already created a draft for this session
-        # by looking for the post_id passed from the client
-        client_post_id = request.POST.get("_autosave_post_id", "").strip()
-        if client_post_id:
-            try:
-                post = Post.objects.get(id=client_post_id, workspace=workspace)
-            except Post.DoesNotExist:
-                post = Post(workspace=workspace, author=request.user)
-                is_new = True
-        else:
-            post = Post(workspace=workspace, author=request.user)
-            is_new = True
+        post = Post(workspace=workspace, author=request.user)
 
     post.title = request.POST.get("title", "")
     post.caption = request.POST.get("caption", "")
@@ -1873,27 +1826,8 @@ def autosave(request, workspace_id, post_id=None):
 
     post.save()
 
-    # Attach pending session media when creating a new post
-    if is_new:
-        from apps.media_library.models import MediaAsset
+    _attach_pending(request, post, workspace)
 
-        session_key = f"pending_media_{workspace.id}"
-        pending_ids = request.session.get(session_key, [])
-        if pending_ids:
-            for idx, asset_id in enumerate(pending_ids):
-                try:
-                    asset = MediaAsset.objects.get(id=asset_id, workspace=workspace)
-                    PostMedia.objects.get_or_create(
-                        post=post,
-                        media_asset=asset,
-                        defaults={"position": idx},
-                    )
-                except MediaAsset.DoesNotExist:
-                    continue
-            del request.session[session_key]
-
-    # Sync platform selections
-    selected_ids = _parse_selected_account_ids(request.POST.get("selected_accounts", ""))
     _remove_deselected_platform_posts(request, post, selected_ids)
     for acc_id in selected_ids:
         pp, _created = PlatformPost.objects.get_or_create(
@@ -1926,8 +1860,7 @@ def autosave(request, workspace_id, post_id=None):
 
     # Option A: an autosave that changed an approved post's content reverts it to
     # pending_review so edited content can't publish without a fresh review.
-    if _reviewable_content_changed(post, orig_content):
-        _revert_approved_to_review(post)
+    invalidate_if_changed(post, orig_content)
 
     return HttpResponse(
         f'<span class="text-xs text-gray-400">Saved {timezone.now().strftime("%H:%M")}</span>',
@@ -1962,11 +1895,7 @@ def preview(request, workspace_id):
             pass
 
     if not media_items:
-        session_key = f"pending_media_{workspace.id}"
-        pending_ids = request.session.get(session_key, [])
-        if pending_ids:
-            for asset in MediaAsset.objects.filter(id__in=pending_ids, workspace=workspace):
-                media_items.append(_preview_media_item(asset))
+        media_items = [_preview_media_item(asset) for asset in _pending_assets(request, workspace)]
 
     # Build preview data per platform
     previews = []
@@ -2740,11 +2669,14 @@ def tiktok_creator_info(request, workspace_id, account_id):
 @login_required
 @require_permission("create_posts")
 @require_POST
+@transaction.atomic
 def attach_media(request, workspace_id, post_id):
     """Attach a media asset to a post."""
     workspace = _get_workspace(request, workspace_id)
-    post = get_object_or_404(Post, id=post_id, workspace=workspace)
+    post = get_object_or_404(Post.objects.select_for_update(), id=post_id, workspace=workspace)
     require_post_edit(request, post)
+    if _is_readonly_write(request, post):
+        raise PermissionDenied("This post is read-only.")
     media_asset_id = request.POST.get("media_asset_id")
 
     if not media_asset_id:
@@ -2760,14 +2692,14 @@ def attach_media(request, workspace_id, post_id):
     max_pos = post.media_attachments.aggregate(models.Max("position"))["position__max"]
     position = (max_pos or 0) + 1
 
-    attachment, _ = PostMedia.objects.get_or_create(
+    attachment, attached = PostMedia.objects.get_or_create(
         post=post,
         media_asset=asset,
         defaults={"position": position},
     )
 
-    # Option A: changing media on an approved post sends it back for re-approval.
-    _revert_approved_to_review(post)
+    if attached:
+        invalidate_review(post)
 
     response = render(
         request,
@@ -2800,7 +2732,7 @@ def attach_pending_media(request, workspace_id):
         id=media_asset_id,
     )
 
-    session_key = f"pending_media_{workspace.id}"
+    session_key = _pending_key(request, workspace)
     pending = request.session.get(session_key, [])
     asset_id_str = str(asset.id)
     if asset_id_str not in pending:
@@ -2827,29 +2759,18 @@ def _attach_asset_for_composer(request, workspace, asset, post=None):
     post and updated the upload URL), then appends the asset at the next
     position. Returns the PostMedia attachment, or None on the pending path.
     """
-    from apps.media_library.models import MediaAsset
-
-    session_key = f"pending_media_{workspace.id}"
+    session_key = _pending_key(request, workspace)
 
     if post is not None:
-        pending_ids = request.session.get(session_key, [])
-        if pending_ids:
-            existing_pos = post.media_attachments.aggregate(models.Max("position"))["position__max"] or 0
-            for idx, pid in enumerate(pending_ids):
-                try:
-                    pending_asset = MediaAsset.objects.get(id=pid, workspace=workspace)
-                    PostMedia.objects.get_or_create(
-                        post=post,
-                        media_asset=pending_asset,
-                        defaults={"position": existing_pos + idx + 1},
-                    )
-                except MediaAsset.DoesNotExist:
-                    continue
-            del request.session[session_key]
-
-        max_pos = post.media_attachments.aggregate(models.Max("position"))["position__max"]
-        position = (max_pos or 0) + 1
-        return PostMedia.objects.create(post=post, media_asset=asset, position=position)
+        with transaction.atomic():
+            post = Post.objects.select_for_update().get(pk=post.pk, workspace=workspace)
+            if _is_readonly_write(request, post):
+                raise PermissionDenied("This post is read-only.")
+            _attach_pending(request, post, workspace)
+            max_pos = post.media_attachments.aggregate(models.Max("position"))["position__max"]
+            attachment = PostMedia.objects.create(post=post, media_asset=asset, position=(max_pos or 0) + 1)
+            invalidate_review(post)
+            return attachment
 
     # No post yet - store pending media IDs in session so they can be
     # attached when the post is eventually saved.
@@ -2882,7 +2803,6 @@ def _store_composer_upload(request, workspace, uploaded_file, *, images_only=Fal
     """
     from apps.media_library.quotas import StorageQuotaExceededError
     from apps.media_library.services import create_asset
-    from apps.media_library.tasks import process_media_asset
 
     if not membership_permissions(request).get("upload_media", False):
         raise PermissionDenied("Permission denied: upload_media")
@@ -2903,7 +2823,6 @@ def _store_composer_upload(request, workspace, uploaded_file, *, images_only=Fal
     except StorageQuotaExceededError as exc:
         raise _UploadRejectedError("Storage quota exceeded.", status=413) from exc
 
-    process_media_asset(str(asset.id))
     return asset
 
 
@@ -2932,8 +2851,6 @@ def upload_media(request, workspace_id, post_id=None):
 
     if post is not None:
         attachment = _attach_asset_for_composer(request, workspace, asset, post)
-        # Option A: changing media on an approved post sends it back for re-approval.
-        _revert_approved_to_review(post)
         response = render(
             request,
             "composer/partials/media_list.html",
@@ -2962,11 +2879,14 @@ def upload_media(request, workspace_id, post_id=None):
 @login_required
 @require_permission("create_posts")
 @require_POST
+@transaction.atomic
 def remove_media(request, workspace_id, post_id, media_id):
     """Remove a media attachment from a post."""
     workspace = _get_workspace(request, workspace_id)
-    post = get_object_or_404(Post, id=post_id, workspace=workspace)
+    post = get_object_or_404(Post.objects.select_for_update(), id=post_id, workspace=workspace)
     require_post_edit(request, post)
+    if _is_readonly_write(request, post):
+        raise PermissionDenied("This post is read-only.")
     attachment = PostMedia.objects.filter(id=media_id, post=post).first()
     if attachment is not None:
         # Taking the last video off a post already scheduled to TikTok, or the
@@ -2976,10 +2896,8 @@ def remove_media(request, workspace_id, post_id, media_id):
         reason = media_change_blocker(post, media_types_after=post_media_types(post, excluding=attachment))
         if reason:
             return HttpResponse(reason, status=400, content_type="text/plain")
-    PostMedia.objects.filter(id=media_id, post=post).delete()
-
-    # Option A: changing media on an approved post sends it back for re-approval.
-    _revert_approved_to_review(post)
+        attachment.delete()
+        invalidate_review(post)
 
     response = render(
         request,
@@ -3013,7 +2931,7 @@ def remove_pending_media(request, workspace_id, asset_id):
     from apps.media_library.models import MediaAsset
     from apps.media_library.services import delete_asset
 
-    session_key = f"pending_media_{workspace.id}"
+    session_key = _pending_key(request, workspace)
     pending = request.session.get(session_key, [])
     asset_id_str = str(asset_id)
     was_pending = asset_id_str in pending
@@ -3034,7 +2952,7 @@ def remove_pending_media(request, workspace_id, asset_id):
             delete_asset(asset)
 
     # Return updated pending list
-    pending_assets = MediaAsset.objects.filter(id__in=pending, workspace=workspace)
+    pending_assets = _pending_assets(request, workspace)
     response = render(
         request,
         "composer/partials/media_list_pending.html",
@@ -4226,6 +4144,7 @@ def csv_confirm_import(request, workspace_id):
     else:
         review_required = False
 
+    can_schedule_import = membership_permissions(request).get("publish_directly", False)
     for row in rows:
         try:
             caption = row[mapping["caption"]].strip() if "caption" in mapping and mapping["caption"] < len(row) else ""
@@ -4258,7 +4177,7 @@ def csv_confirm_import(request, workspace_id):
                     t = datetime.strptime(time_str, "%H:%M").time() if time_str else time_cls(9, 0)
                     naive_dt = datetime.combine(d, t)
                     post.scheduled_at = naive_dt.replace(tzinfo=tz)
-                    initial_pp_status = "draft" if review_required else "scheduled"
+                    initial_pp_status = "draft" if review_required or not can_schedule_import else "scheduled"
 
             # First comment
             if "first_comment" in mapping and mapping["first_comment"] < len(row):
@@ -4329,6 +4248,7 @@ def csv_confirm_import(request, workspace_id):
             "drafted_count": drafted_count,
             "drafted_platforms": get_text_list(sorted(drafted_platforms), "and"),
             "review_required": review_required,
+            "can_schedule_import": can_schedule_import,
         },
     )
 

@@ -1,7 +1,7 @@
 import uuid
 
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
-from django.db import models
+from django.db import models, router, transaction
 
 from apps.common.encryption import EncryptedJSONField, EncryptedTextField
 
@@ -58,6 +58,15 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     class Meta:
         db_table = "accounts_user"
+
+    def save(self, **kwargs):
+        # The post_save receiver provisions the first workspace. Start the
+        # transaction before INSERT, including allauth and admin creation.
+        if not self._state.adding:
+            return super().save(**kwargs)
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            return super().save(**kwargs)
 
     def __str__(self):
         return self.email

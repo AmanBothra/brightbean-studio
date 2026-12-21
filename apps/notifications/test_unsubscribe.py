@@ -56,21 +56,24 @@ def test_the_page_a_get_returns_can_complete_the_unsubscribe(client, user):
 
 
 @pytest.mark.django_db
-def test_unsubscribing_actually_stops_the_email(client, user):
+def test_unsubscribing_actually_stops_the_email(client, user, run_notification_jobs):
     notify(user, EventType.SOCIAL_ACCOUNT_DISCONNECTED, "TikTok disconnected")
+    assert run_notification_jobs() == 1
     assert len(mail.outbox) == 1
 
     client.post(url_for(user))
     notify(user, EventType.SOCIAL_ACCOUNT_DISCONNECTED, "YouTube disconnected")
+    assert run_notification_jobs() == 0
 
     assert len(mail.outbox) == 1, "no further email for that event type"
 
 
 @pytest.mark.django_db
-def test_it_only_silences_the_one_event_type(client, user):
+def test_it_only_silences_the_one_event_type(client, user, run_notification_jobs):
     client.post(url_for(user, EventType.SOCIAL_ACCOUNT_DISCONNECTED))
 
     notify(user, EventType.POST_SUBMITTED, "Post submitted")
+    assert run_notification_jobs() == 1
     assert len(mail.outbox) == 1
 
 
@@ -92,8 +95,9 @@ def test_a_token_naming_an_unknown_event_is_rejected(client, user):
 
 
 @pytest.mark.django_db
-def test_notification_email_carries_the_one_click_headers(user):
+def test_notification_email_carries_the_one_click_headers(user, run_notification_jobs):
     notify(user, EventType.SOCIAL_ACCOUNT_DISCONNECTED, "TikTok disconnected")
+    assert run_notification_jobs() == 1
 
     headers = mail.outbox[0].extra_headers
     assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"

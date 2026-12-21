@@ -20,7 +20,8 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
-from django.db.models import Count, F, Min, Q
+from django.db import transaction
+from django.db.models import Case, Count, F, Min, Q, When
 from django.template.loader import render_to_string
 from django.utils import timezone
 
@@ -46,6 +47,7 @@ RETRY_BACKOFF_MINUTES = [1, 5, 30]
 # that accumulated before the periodic retry was scheduled drains gradually
 # across runs instead of bursting all at once.
 RETRY_BATCH_LIMIT = 200
+DELIVERY_CLAIM_TIMEOUT = timedelta(minutes=10)
 
 # Wait this long after the first failure before mailing, so the rest of a burst
 # lands in the same email. Read from ``org.email_batching_delay_minutes``, which
@@ -143,12 +145,15 @@ NON_CRITICAL_EVENTS = {
 }
 
 
+@transaction.atomic
 def notify(
     user,
     event_type: str,
     title: str,
     body: str = "",
     data: dict | None = None,
+    *,
+    source_comment=None,
 ) -> Notification | None:
     """Create a notification and dispatch to enabled channels.
 
@@ -157,7 +162,7 @@ def notify(
     2. Checks the user's per-event/per-channel preferences.
     3. Respects quiet hours (suppresses non-critical events).
     4. Creates NotificationDelivery records for each enabled channel.
-    5. Dispatches immediately (in-app is a DB write, email/webhook are async-safe).
+    5. Records in-app delivery immediately and queues outbound work in the same transaction.
 
     Returns the created Notification, or None if the user or event_type is invalid.
     """
@@ -168,7 +173,10 @@ def notify(
         logger.warning("Unknown event_type: %s", event_type)
         return None
 
+    channels_to_dispatch = _resolve_channels(user, event_type)
     notification = Notification.objects.create(
+        source_comment=source_comment,
+        in_app=Channel.IN_APP in channels_to_dispatch,
         user=user,
         event_type=event_type,
         title=title,
@@ -176,7 +184,6 @@ def notify(
         data=data or {},
     )
 
-    channels_to_dispatch = _resolve_channels(user, event_type)
     digest_mode = _is_digest_mode(user)
 
     if _is_in_quiet_hours(user) and event_type in NON_CRITICAL_EVENTS:
@@ -186,7 +193,7 @@ def notify(
         # is queued, not sent, so dropping the channel here would LOSE the
         # notification rather than silence it — it would never appear in any
         # digest. The digest's own send hour is what keeps them undisturbed. The
-        # webhook stays suppressed either way: it fires immediately, so
+        # webhook stays suppressed either way: it skips the digest, so
         # exempting it too would defeat quiet hours outright.
         quiet_channels = {Channel.IN_APP, Channel.EMAIL} if digest_mode else {Channel.IN_APP}
         channels_to_dispatch = [c for c in channels_to_dispatch if c in quiet_channels]
@@ -196,19 +203,21 @@ def notify(
         # queued row IS the delivery, so this replaces the immediate email
         # rather than adding a digest on top of it.
         batched = channel == Channel.EMAIL and (digest_mode or event_type in BATCHED_EMAIL_EVENTS)
+        in_app = channel == Channel.IN_APP
         delivery = NotificationDelivery.objects.create(
             notification=notification,
             channel=channel,
-            status=DeliveryStatus.PENDING,
+            status=DeliveryStatus.DELIVERED if in_app else DeliveryStatus.PENDING,
+            delivered_at=timezone.now() if in_app else None,
+            attempts=1 if in_app else 0,
             batch_queued_at=timezone.now() if batched else None,
         )
-        if batched:
-            # Handed to send_batched_email_digests() instead of dispatched.
-            # batch_queued_at is what marks it as queued — not the absence of a
-            # next_retry_at, which would also describe a row whose inline
-            # dispatch was cut short by a deploy or an OOM kill.
-            continue
-        _dispatch(delivery)
+        if not in_app and not batched:
+            from .tasks import deliver_notification
+
+            # The task table shares this transaction. A worker can only see
+            # the job after commit, and rollback removes both rows together.
+            deliver_notification(str(delivery.pk))
 
     return notification
 
@@ -306,53 +315,82 @@ def _is_in_quiet_hours(user) -> bool:
         return now_local >= start or now_local <= end
 
 
-def _dispatch(delivery: NotificationDelivery) -> None:
-    """Dispatch a single delivery to its channel."""
-    delivery.attempts += 1
-    delivery.save(update_fields=["attempts"])
+def dispatch_delivery(delivery_id: str, *, retry: bool = False) -> bool:
+    """Claim a single delivery without holding a database lock across network I/O.
+
+    A new task can only claim a fresh row. Retries belong to the timed sweep.
+    While sending, next_retry_at doubles as a deadline for recovering a dead
+    worker. Only the current claim can settle the row.
+    """
+    now = timezone.now()
+    deadline = now + DELIVERY_CLAIM_TIMEOUT
+    pending = NotificationDelivery.objects.filter(
+        pk=delivery_id, status=DeliveryStatus.PENDING, batch_queued_at__isnull=True
+    )
+    if retry:
+        eligible = pending.filter(next_retry_at__lte=now, attempts__lt=MAX_RETRY_ATTEMPTS)
+    else:
+        eligible = pending.filter(attempts=0, next_retry_at__isnull=True, channel__in=[Channel.EMAIL, Channel.WEBHOOK])
+    if not eligible.update(attempts=F("attempts") + 1, next_retry_at=deadline):
+        return False
+
+    claimed = pending.filter(next_retry_at=deadline)
+    delivery = claimed.select_related("notification__user__quiet_hours").first()
+    if delivery is None:
+        return False
+
+    notification = delivery.notification
+    user = notification.user
+    if (
+        not user.is_active
+        or (
+            delivery.channel != Channel.IN_APP
+            and delivery.channel not in _resolve_channels(user, notification.event_type)
+        )
+        or not Notification.accessible_to(user).filter(pk=notification.pk).exists()
+    ):
+        claimed.update(
+            status=DeliveryStatus.FAILED,
+            error_message="Cancelled by recipient status, access or preferences.",
+            next_retry_at=None,
+        )
+        return True
+
+    if delivery.channel == Channel.EMAIL and _is_digest_mode(user):
+        # No send was attempted. The digest sweep now owns this delivery.
+        claimed.update(batch_queued_at=now, next_retry_at=None, attempts=F("attempts") - 1)
+        return True
+
+    if delivery.channel == Channel.WEBHOOK and not notification.data.get("webhook_url"):
+        claimed.update(
+            status=DeliveryStatus.FAILED, error_message="No webhook destination configured.", next_retry_at=None
+        )
+        return True
 
     try:
-        if delivery.channel == Channel.IN_APP:
-            _dispatch_in_app(delivery)
-        elif delivery.channel == Channel.EMAIL:
+        if delivery.channel == Channel.EMAIL:
             _dispatch_email(delivery)
         elif delivery.channel == Channel.WEBHOOK:
             _dispatch_webhook(delivery)
-        else:
-            logger.warning("Unknown channel: %s", delivery.channel)
-            return
-
-        delivery.status = DeliveryStatus.DELIVERED
-        delivery.delivered_at = timezone.now()
-        delivery.save(update_fields=["status", "delivered_at"])
-
+        # An existing in-app retry already has its notification row.
     except EmailNotSentError as exc:
-        # The outbound budget declined this one. Retrying would just spend the
-        # sweep on a message the budget will decline again, so record it and
-        # stop — and above all do not mark it delivered, which is what made the
-        # delivery table lie about mail that never left.
-        logger.info("Delivery %s not sent: %s", delivery.id, exc)
-        delivery.status = DeliveryStatus.FAILED
-        delivery.error_message = str(exc)[:500]
-        delivery.save(update_fields=["status", "error_message"])
-
+        # The outbound budget declined this send. Retrying would spend it again.
+        logger.info("Delivery %s not sent: %s", delivery.pk, exc)
+        claimed.update(status=DeliveryStatus.FAILED, error_message=str(exc)[:500], next_retry_at=None)
     except Exception as exc:
-        logger.exception("Delivery failed: %s", delivery.id)
-        delivery.error_message = str(exc)[:500]
-
-        if delivery.attempts >= MAX_RETRY_ATTEMPTS:
-            delivery.status = DeliveryStatus.FAILED
-        else:
-            delivery.status = DeliveryStatus.PENDING
-            backoff_idx = min(delivery.attempts - 1, len(RETRY_BACKOFF_MINUTES) - 1)
-            delivery.next_retry_at = timezone.now() + timedelta(minutes=RETRY_BACKOFF_MINUTES[backoff_idx])
-
-        delivery.save(update_fields=["status", "error_message", "next_retry_at"])
-
-
-def _dispatch_in_app(delivery: NotificationDelivery) -> None:
-    """In-app delivery is just the DB record - already created."""
-    pass
+        logger.exception("Delivery failed: %s", delivery.pk)
+        exhausted = delivery.attempts >= MAX_RETRY_ATTEMPTS
+        backoff = RETRY_BACKOFF_MINUTES[min(delivery.attempts - 1, len(RETRY_BACKOFF_MINUTES) - 1)]
+        claimed.update(
+            status=DeliveryStatus.FAILED if exhausted else DeliveryStatus.PENDING,
+            error_message=str(exc)[:500],
+            next_retry_at=None if exhausted else timezone.now() + timedelta(minutes=backoff),
+        )
+    else:
+        claimed.update(
+            status=DeliveryStatus.DELIVERED, delivered_at=timezone.now(), error_message="", next_retry_at=None
+        )
+    return True
 
 
 def _dispatch_email(delivery: NotificationDelivery) -> None:
@@ -398,10 +436,7 @@ def _dispatch_webhook(delivery: NotificationDelivery) -> None:
 
     notification = delivery.notification
 
-    webhook_url = notification.data.get("webhook_url")
-    if not webhook_url:
-        logger.info("No webhook_url in notification data, skipping webhook delivery")
-        return
+    webhook_url = notification.data["webhook_url"]
 
     # Re-validate immediately before the request. The single-pass DNS resolve
     # used by is_safe_url is reused by httpx via the OS resolver cache; this
@@ -451,23 +486,17 @@ def retry_failed_deliveries() -> int:
     Returns the count of retried deliveries.
     """
     now = timezone.now()
-    pending = (
-        NotificationDelivery.objects.filter(
-            status=DeliveryStatus.PENDING,
-            next_retry_at__isnull=False,
-            next_retry_at__lte=now,
-            attempts__lt=MAX_RETRY_ATTEMPTS,
-        )
-        .select_related("notification", "notification__user")
-        .order_by("next_retry_at")[:RETRY_BATCH_LIMIT]
+    due = NotificationDelivery.objects.filter(
+        status=DeliveryStatus.PENDING,
+        batch_queued_at__isnull=True,
+        next_retry_at__lte=now,
     )
-
-    count = 0
-    for delivery in pending:
-        _dispatch(delivery)
-        count += 1
-
-    return count
+    # A worker may have stopped during its final attempt.
+    due.filter(attempts__gte=MAX_RETRY_ATTEMPTS).update(
+        status=DeliveryStatus.FAILED, error_message="Final delivery attempt timed out.", next_retry_at=None
+    )
+    ids = list(due.order_by("next_retry_at", "pk").values_list("pk", flat=True)[:RETRY_BATCH_LIMIT])
+    return sum(dispatch_delivery(str(pk), retry=True) for pk in ids)
 
 
 def _batchable_deliveries():
@@ -586,15 +615,21 @@ def send_batched_email_digests() -> int:
         # hours while these sit for minutes, so on one oldest-first LIMIT every
         # digest row would sort ahead of every rolling row and starve it.
         .exclude(notification__user__quiet_hours__digest_mode=True)
-        .values("notification__user_id", "notification__event_type")
+        # After daily mode is turned off, finish outstanding ordinary
+        # messages together in one final digest. Keep rolling batches separate.
+        .values(
+            "notification__user_id",
+            batch_event=Case(
+                When(notification__event_type__in=BATCHED_EMAIL_EVENTS, then=F("notification__event_type"))
+            ),
+        )
         .annotate(oldest=Min("batch_queued_at"), waiting=Count("pk"))
         .filter(Q(oldest__lte=window_start) | Q(waiting__gte=BATCH_SIZE_TRIGGER))
         .order_by("oldest")[:BATCH_GROUP_LIMIT]
     )
 
-    # (user_id, event_type); event_type None is one digest_mode user's daily
-    # email, which covers every event type at once.
-    due: list[tuple] = [(g["notification__user_id"], g["notification__event_type"]) for g in groups]
+    # A None event groups ordinary messages into the daily or final digest.
+    due: list[tuple] = [(g["notification__user_id"], g["batch_event"]) for g in groups]
     due += [(user_id, None) for user_id in _due_daily_digest_users(now, unclaimed)]
 
     sent = 0
@@ -658,7 +693,13 @@ def _send_one_digest(user_id, event_type: str | None, *, now, unclaimed) -> bool
     """
     wanted = _batchable_deliveries().filter(notification__user_id=user_id).filter(unclaimed)
     if event_type is not None:
-        wanted = wanted.filter(notification__event_type=event_type)
+        wanted = wanted.filter(notification__event_type=event_type).exclude(
+            notification__user__quiet_hours__digest_mode=True
+        )
+    else:
+        wanted = wanted.filter(
+            Q(notification__user__quiet_hours__digest_mode=True) | ~Q(notification__event_type__in=BATCHED_EMAIL_EVENTS)
+        )
     wanted = list(wanted.values_list("pk", flat=True))
     if not wanted:
         return False
@@ -675,7 +716,9 @@ def _send_one_digest(user_id, event_type: str | None, *, now, unclaimed) -> bool
     # untouched, and the reclaim would mail the same digest again every
     # BATCH_CLAIM_TIMEOUT with nothing counting the repeats.
     claimed = (
-        NotificationDelivery.objects.filter(pk__in=wanted)
+        NotificationDelivery.objects.filter(
+            pk__in=wanted, status=DeliveryStatus.PENDING, batch_queued_at__isnull=False, attempts__lt=MAX_RETRY_ATTEMPTS
+        )
         .filter(unclaimed)
         .update(batch_claimed_at=now, attempts=F("attempts") + 1)
     )
@@ -690,9 +733,15 @@ def _send_one_digest(user_id, event_type: str | None, *, now, unclaimed) -> bool
     if not rows:
         return False
 
-    ids = [r.pk for r in rows]
     user = rows[0].notification.user
-    notifications = [r.notification for r in rows]
+    notification_ids = {r.notification_id for r in rows}
+    visible = Notification.accessible_to(user).filter(pk__in=notification_ids).values_list("pk", flat=True)
+    revoked = notification_ids.difference(visible)
+    if revoked:
+        NotificationDelivery.objects.filter(pk__in=wanted, batch_claimed_at=now, notification_id__in=revoked).update(
+            status=DeliveryStatus.FAILED, batch_claimed_at=None, error_message="Notification access revoked."
+        )
+        rows = [r for r in rows if r.notification_id not in revoked]
 
     # Batching puts minutes between the decision to email and the email, and
     # the user can withdraw consent in that gap — from the unsubscribe link or

@@ -11,7 +11,7 @@ recurring background task (``run_orphaned_media_sweep``) so the two never drift.
 
 Usage:
     python manage.py cleanup_orphaned_media --once --dry-run
-    python manage.py cleanup_orphaned_media --once --min-age-days 7
+    python manage.py cleanup_orphaned_media --once --apply --min-age-days 7
     python manage.py cleanup_orphaned_media          # continuous, every 24h
 """
 
@@ -27,6 +27,7 @@ class Command(BaseCommand):
     help = "Detect and remove orphaned media assets not referenced by any post, idea, or template."
 
     def add_arguments(self, parser):
+        parser.add_argument("--apply", action="store_true", help="Delete reviewed candidates. Default is report only.")
         parser.add_argument(
             "--dry-run",
             action="store_true",
@@ -57,7 +58,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        dry_run = options["dry_run"]
+        dry_run = options["dry_run"] or not options["apply"]
         min_age_days = options["min_age_days"]
         batch_size = options["batch_size"]
         run_once = options["once"]

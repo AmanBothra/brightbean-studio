@@ -165,7 +165,8 @@ PostgreSQL as data store + job queue. django-background-tasks stores jobs in a P
 | Generate recurring posts | Daily (90-day lookahead) |
 | Generate scheduled reports | Per schedule config |
 | Process media for upcoming posts | Posts within 60 minutes of publish |
-| Send notifications | On event trigger |
+| Send individual notification emails and webhooks | Worker picks up committed jobs on demand |
+| Retry notification deliveries and check email batches | Every minute |
 | Health check accounts | Every 6 hours |
 | Cleanup expired data | Daily |
 
@@ -318,7 +319,7 @@ Platform (Facebook/Instagram) → POST /webhooks/facebook/
   → Match to workspace (lookup SocialAccount by platform account ID)
   → Deduplicate (check platform_message_id against existing InboxMessages)
   → Create InboxMessage record
-  → Enqueue notification job (in-app badge, email, Slack per F-7.1)
+  → Record in-app notifications and queue enabled email or webhook deliveries
   → Return 200
 ```
 

@@ -249,6 +249,9 @@ class MediaAssetVersion(models.Model):
         related_name="versions",
     )
     version_number = models.PositiveIntegerField()
+    is_pending = models.BooleanField(default=False)
+    filename = models.CharField(max_length=255, blank=True, default="")
+    mime_type = models.CharField(max_length=100, blank=True, default="")
     file = models.FileField(upload_to="media_library/versions/%Y/%m/")
     thumbnail = models.ImageField(upload_to="media_library/thumbs/%Y/%m/", blank=True, default="")
     change_description = models.CharField(max_length=500, blank=True, default="")

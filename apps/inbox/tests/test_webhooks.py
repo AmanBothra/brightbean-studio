@@ -83,6 +83,46 @@ class TestInstagramLoginWebhookReceive:
     """POST event delivery: HMAC signature + dispatch to instagram_login accounts only."""
 
     @override_settings(
+        PLATFORM_CREDENTIALS_FROM_ENV={
+            "instagram_login": {
+                "app_id": "legacy-app",
+                "app_secret": "legacy-secret",
+                "unified_config_id": "config",
+                "unified_app_id": "unified-app",
+                "unified_app_secret": "unified-secret",
+            }
+        }
+    )
+    def test_unified_login_receives_meta_webhooks_only_on_the_meta_callback(self, client, ig_login_account):
+        ig_login_account.instagram_login_mode = "unified"
+        ig_login_account.save(update_fields=["instagram_login_mode"])
+        payload = {
+            "entry": [
+                {
+                    "id": ig_login_account.account_platform_id,
+                    "messaging": [{"sender": {"id": "customer"}, "message": {"mid": "unified-dm", "text": "Hi"}}],
+                }
+            ]
+        }
+        body = json.dumps(payload).encode()
+        legacy = client.post(
+            reverse("inbox_webhooks:webhook_instagram_login"),
+            data=body,
+            content_type="application/json",
+            HTTP_X_HUB_SIGNATURE_256=_sign_body(body, "legacy-secret"),
+        )
+        assert legacy.status_code == 200
+        assert not InboxMessage.objects.filter(platform_message_id="unified-dm").exists()
+        unified = client.post(
+            reverse("inbox_webhooks:webhook_facebook"),
+            data=body,
+            content_type="application/json",
+            HTTP_X_HUB_SIGNATURE_256=_sign_body(body, "unified-secret"),
+        )
+        assert unified.status_code == 200
+        assert InboxMessage.objects.get(platform_message_id="unified-dm").social_account_id == ig_login_account.id
+
+    @override_settings(
         PLATFORM_CREDENTIALS_FROM_ENV={"instagram_login": {"app_secret": "ig-secret"}},
     )
     def test_invalid_signature_returns_403(self, client):

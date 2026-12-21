@@ -28,6 +28,24 @@ from .models import InboxMessage, InboxReply, InternalNote
 
 DM = InboxMessage.MessageType.DM
 
+
+def canonical_dm_message_id(account, message_id):
+    """Resolve an ID retained when an Instagram channel changed login method."""
+    if account.platform == "instagram_login" and account.instagram_login_mode == "unified":
+        canonical_id = (
+            InboxMessage.objects.filter(
+                social_account=account,
+                message_type=DM,
+                extra__previous_platform_message_id=str(message_id),
+            )
+            .values_list("platform_message_id", flat=True)
+            .first()
+        )
+        if canonical_id:
+            return canonical_id
+    return str(message_id)
+
+
 # A pause longer than this starts a new group of chat bubbles (with its own
 # timestamp) even when the same side keeps writing.
 DM_GROUP_GAP = timedelta(minutes=15)

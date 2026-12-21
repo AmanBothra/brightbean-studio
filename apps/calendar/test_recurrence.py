@@ -22,7 +22,8 @@ from apps.workspaces.models import Workspace
 
 from .apps import CalendarConfig
 from .models import RecurrenceOccurrence, RecurrenceRule
-from .tasks import _compute_recurrence_dates, generate_recurring_posts, run_recurrence_cycle
+from .recurrence import _compute_recurrence_dates, generate_recurring_posts
+from .tasks import run_recurrence_cycle
 
 
 class RecurrenceTests(TestCase):
@@ -127,7 +128,7 @@ class RecurrenceTests(TestCase):
 
     def test_creation_rolls_back_on_failure(self):
         with (
-            patch("apps.calendar.tasks.PostMedia.objects.bulk_create", side_effect=RuntimeError("fail")),
+            patch("apps.calendar.recurrence.PostMedia.objects.bulk_create", side_effect=RuntimeError("fail")),
             self.assertRaises(RuntimeError),
         ):
             self.client.post(self.url, self.data)
@@ -182,7 +183,7 @@ class RecurrenceTests(TestCase):
 
     def test_expired_series_deactivates(self):
         rule = self.schedule()
-        with patch("apps.calendar.tasks.timezone.now", return_value=timezone.now() + timedelta(days=40)):
+        with patch("apps.calendar.recurrence.timezone.now", return_value=timezone.now() + timedelta(days=40)):
             self.assertEqual(generate_recurring_posts(), 0)
         rule.refresh_from_db()
         self.assertFalse(rule.is_active)
@@ -244,7 +245,7 @@ class RecurrenceTests(TestCase):
             mime_type="image/jpeg",
         )
         PostMedia.objects.create(post=rule.post, media_asset=asset)
-        with patch("apps.calendar.tasks.timezone.now", return_value=timezone.now() + timedelta(days=1)):
+        with patch("apps.calendar.recurrence.timezone.now", return_value=timezone.now() + timedelta(days=1)):
             run_recurrence_cycle.now()
             run_recurrence_cycle.now()
         self.assertEqual(rule.occurrences.count(), 89)

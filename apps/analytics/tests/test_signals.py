@@ -190,3 +190,40 @@ class TestPlatformEnableQueuesBackfill:
             raise RuntimeError("boom")
 
         backfill.assert_not_called()
+
+    def test_partial_save_cannot_signal_an_unwritten_toggle(self, workspace):
+        from django.test import TestCase
+
+        _account(workspace)
+        config = _set_enabled("instagram_login", is_enabled=False)
+        config.is_enabled = True
+        with (
+            patch("apps.analytics.tasks.backfill_account_analytics") as backfill,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            config.save(update_fields=["updated_at"])
+        backfill.assert_not_called()
+        assert not hasattr(config, BACKFILL_QUEUED_ATTR)
+        config.refresh_from_db()
+        assert not config.is_enabled
+
+
+@pytest.mark.django_db
+def test_account_backfill_captures_the_committed_id_and_skips_rollback(workspace, django_capture_on_commit_callbacks):
+    from django.db import transaction
+
+    account = _account(workspace, platform="linkedin_personal")
+    account_id = str(account.pk)
+    with (
+        patch("apps.analytics.tasks.backfill_account_analytics") as backfill,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        with transaction.atomic():
+            account.oauth_access_token = "rolled-back-token"
+            account.save(update_fields=["oauth_access_token"])
+            transaction.set_rollback(True)
+        account.oauth_access_token = "reconnected"
+        account.save(update_fields=["oauth_access_token"])
+        account.pk = None
+        backfill.assert_not_called()
+    backfill.assert_called_once_with(account_id, remove_existing_tasks=True)

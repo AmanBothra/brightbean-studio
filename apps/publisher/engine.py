@@ -33,7 +33,8 @@ from django.utils import timezone
 
 from apps.common.db import in_worker_thread, release_idle_connection
 from apps.common.worker import SHUTDOWN_REQUESTED
-from apps.composer.models import PlatformPost
+from apps.composer.models import PlatformPost, Post
+from apps.composer.review import invalidate_review, revision
 from apps.composer.services import publish_blocker, usable_media_types
 from apps.credentials.models import resolve_platform_credentials
 from apps.media_library.storage import download_to_path
@@ -72,7 +73,12 @@ def _resolve_publish_credentials(account):
     platform = account.platform
 
     # .env is dominant; admin-entered org credentials are the fallback.
-    credentials = resolve_platform_credentials(platform, account.workspace.organization_id)
+    if platform == "instagram_login":
+        credentials = resolve_platform_credentials(
+            platform, account.workspace.organization_id, instagram_login_mode=account.instagram_login_mode
+        )
+    else:
+        credentials = resolve_platform_credentials(platform, account.workspace.organization_id)
 
     if platform == "mastodon" and account.instance_url:
         from apps.common.validators import is_safe_url
@@ -113,6 +119,11 @@ def _resolve_publish_credentials(account):
         credentials["ig_user_id"] = account.account_platform_id
         if platform == "instagram":
             credentials["page_id"] = account.webhook_target_id
+            credentials["missing_scopes"] = account.missing_scopes
+            credentials["messaging_access"] = account.messaging_access
+        else:
+            credentials["instagram_login_mode"] = account.instagram_login_mode
+            credentials["instagram_business_id"] = account.instagram_business_id
             credentials["missing_scopes"] = account.missing_scopes
             credentials["messaging_access"] = account.messaging_access
         # The comment poll and the first-comment reconciliation both match our
@@ -461,6 +472,57 @@ class PublishEngine:
             .order_by("effective_at")[: _max_concurrent_publishes()]
         )
 
+    @staticmethod
+    def _claim_due(post, due_pps):
+        """Serialize schedule changes, holds and retry claims against the latest due time."""
+        # Lock and transition each due child from SCHEDULED → PUBLISHING.
+        with transaction.atomic():
+            if not Post.objects.select_for_update().filter(pk=post.pk).exists():
+                return []
+            # Lock ALL of this post's platform rows (not just the due scheduled
+            # ones) so a concurrent client hold serializes against publishing:
+            # request_hold()'s UPDATE on an approved sibling blocks on the locked
+            # row until we commit, and we re-check on_hold here under the lock.
+            locked = list(
+                PlatformPost.objects.select_for_update(of=("self",))
+                .order_by("pk")
+                .filter(post_id=post.id)
+                .select_related("social_account", "post__workspace")
+            )
+
+            if any(pp.status == PlatformPost.Status.ON_HOLD for pp in locked):
+                return []
+
+            due_ids = {pp.id for pp in due_pps}
+            now = timezone.now()
+            platform_posts = []
+            for pp in locked:
+                if pp.id not in due_ids or pp.status != PlatformPost.Status.SCHEDULED:
+                    continue
+                when = pp.scheduled_at or pp.post.scheduled_at
+                if pp.retry_count and (pp.retry_count > MAX_RETRIES or (pp.next_retry_at and pp.next_retry_at > now)):
+                    continue
+                if when is None and pp.retry_count:
+                    when = pp.next_retry_at
+                if when is not None and when <= now:
+                    if pp.reviewed_revision and pp.reviewed_revision != revision(pp):
+                        invalidate_review(pp.post)
+                        return []
+                    platform_posts.append(pp)
+
+            if not platform_posts:
+                return []
+
+            # ``updated_at`` is explicit because queryset .update() bypasses
+            # auto_now, and the confirmation sweep uses it to tell a publish
+            # that is merely slow from one whose worker died mid-flight.
+            PlatformPost.objects.filter(id__in=[pp.id for pp in platform_posts]).update(
+                status=PlatformPost.Status.PUBLISHING,
+                updated_at=timezone.now(),
+            )
+
+            return platform_posts
+
     def _publish_post_group(self, post, due_pps, platform_pool=None):
         """Publish a group of due PlatformPosts belonging to the same Post.
 
@@ -475,34 +537,9 @@ class PublishEngine:
         Returns True when this group actually dispatched something, so the cycle
         can count published groups rather than completed futures.
         """
-        # Lock and transition each due child from SCHEDULED → PUBLISHING.
-        with transaction.atomic():
-            # Lock ALL of this post's platform rows (not just the due scheduled
-            # ones) so a concurrent client hold serializes against publishing:
-            # request_hold()'s UPDATE on an approved sibling blocks on the locked
-            # row until we commit, and we re-check on_hold here under the lock.
-            locked = list(
-                PlatformPost.objects.select_for_update()
-                .filter(post_id=post.id)
-                .select_related("social_account", "post__workspace")
-            )
-
-            if any(pp.status == PlatformPost.Status.ON_HOLD for pp in locked):
-                return False
-
-            due_ids = {pp.id for pp in due_pps}
-            platform_posts = [pp for pp in locked if pp.id in due_ids and pp.status == PlatformPost.Status.SCHEDULED]
-
-            if not platform_posts:
-                return False
-
-            # ``updated_at`` is explicit because queryset .update() bypasses
-            # auto_now, and the confirmation sweep uses it to tell a publish
-            # that is merely slow from one whose worker died mid-flight.
-            PlatformPost.objects.filter(id__in=[pp.id for pp in platform_posts]).update(
-                status=PlatformPost.Status.PUBLISHING,
-                updated_at=timezone.now(),
-            )
+        platform_posts = self._claim_due(post, due_pps)
+        if not platform_posts:
+            return False
 
         # The transition is committed, and what follows is minutes of media
         # download and platform I/O during which this thread asks the database
@@ -774,6 +811,8 @@ class PublishEngine:
         """
         account = platform_post.social_account
         platform = account.platform
+        if isinstance(platform_post, PlatformPost) and account.workspace_id != platform_post.post.workspace_id:
+            raise PublishError("Account does not belong to this workspace.", platform=platform, retryable=False)
         # The platform's own media when it has some, otherwise the post's
         # attachments — e.g. a 4:5 image for Instagram and a 1:1 for Facebook.
         assets = platform_post.effective_media_assets()
@@ -873,38 +912,32 @@ class PublishEngine:
             # Pop link_url from extra and set on PublishContent directly
             link_url = extra.pop("link_url", None)
 
-            # Resolve thumbnail_asset_id → temp file path for providers that
-            # need to upload a custom thumbnail (YouTube).
-            thumb_asset_id = extra.pop("thumbnail_asset_id", None)
-            if thumb_asset_id:
-                from apps.media_library.models import MediaAsset
+            # Never accept local file paths in a post's platform settings.
+            from apps.media_library.models import MediaAsset
 
-                try:
-                    thumb_asset = MediaAsset.objects.get(id=thumb_asset_id)
-                    if thumb_asset.file:
-                        suffix = os.path.splitext(thumb_asset.filename)[1] or ".jpg"
-                        tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)  # noqa: SIM115
-                        tmp.close()
-                        temp_files.append(tmp.name)
-                        download_to_path(thumb_asset.file, tmp.name)
-                        extra["thumbnail_file"] = tmp.name
-                except MediaAsset.DoesNotExist:
-                    logger.warning("Thumbnail asset %s not found", thumb_asset_id)
-
-            # Resolve cover_image_asset_id → temp file (Pinterest video pins)
-            cover_asset_id = extra.pop("cover_image_asset_id", None)
-            if cover_asset_id:
-                try:
-                    cover_asset = MediaAsset.objects.get(id=cover_asset_id)
-                    if cover_asset.file:
-                        suffix = os.path.splitext(cover_asset.filename)[1] or ".jpg"
-                        tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)  # noqa: SIM115
-                        tmp.close()
-                        temp_files.append(tmp.name)
-                        download_to_path(cover_asset.file, tmp.name)
-                        extra["cover_image_file"] = tmp.name
-                except MediaAsset.DoesNotExist:
-                    logger.warning("Cover image asset %s not found", cover_asset_id)
+            for key, destination in (
+                ("thumbnail_asset_id", "thumbnail_file"),
+                ("cover_image_asset_id", "cover_image_file"),
+            ):
+                extra.pop(destination, None)
+                asset_id = extra.pop(key, None)
+                if not asset_id:
+                    continue
+                workspace = platform_post.post.workspace
+                asset = (
+                    MediaAsset.objects.for_workspace_with_shared(workspace.pk, workspace.organization_id)
+                    .filter(id=asset_id, media_type="image")
+                    .first()
+                )
+                if not asset or not asset.file:
+                    raise PublishError(
+                        "Selected cover or thumbnail is unavailable.", platform=platform, retryable=False
+                    )
+                suffix = os.path.splitext(asset.filename)[1] or ".jpg"
+                with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+                    temp_files.append(tmp.name)
+                download_to_path(asset.file, tmp.name)
+                extra[destination] = tmp.name
 
             post_type = self._resolve_post_type(
                 platform=platform,
@@ -1148,6 +1181,7 @@ class PublishEngine:
                 data={
                     "post_id": str(platform_post.post_id),
                     "platform_post_id": str(platform_post.id),
+                    "workspace_id": str(platform_post.post.workspace_id),
                     "platform": platform_post.social_account.platform,
                 },
             )
@@ -1221,11 +1255,11 @@ class PublishEngine:
         )
 
         for pp in retry_posts:
-            if pp.post.platform_posts.filter(status=PlatformPost.Status.ON_HOLD).exists():
-                continue
             try:
-                pp.status = PlatformPost.Status.PUBLISHING
-                pp.save(update_fields=["status", "updated_at"])
+                claimed = self._claim_due(pp.post, [pp])
+                if not claimed:
+                    continue
+                pp = claimed[0]
                 result = self._publish_platform_post(pp)
                 if result.get("async_publish"):
                     # Left in ``publishing`` on purpose — the confirmation sweep

@@ -88,15 +88,19 @@ function uploadShared(files) {
   if (!files || files.length === 0) return;
   const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
   const formData = new FormData();
+  formData.append('organization_id', '{{ request.org.id }}');
   Array.from(files).forEach(f => formData.append('files', f));
 
   fetch('{% url "media_library_org:shared_upload" %}', {
     method: 'POST',
     headers: { 'X-CSRFToken': csrfToken },
     body: formData,
-  }).then(() => {
+  }).then(response => response.json()).then(data => {
+    const errors = (data.results || []).filter(row => row.status === 'error');
+    if (errors.length) alert(errors.map(row => row.filename + ' · ' + row.errors.join(', ')).join('\n'));
+    if (data.error) alert(data.error);
     htmx.trigger('#shared-grid', 'uploadsComplete');
-  });
+  }).catch(() => alert('Upload failed. Please try again.'));
 }
 
 document.getElementById('shared-upload-input')

@@ -22,7 +22,7 @@ already-approved posts get "Put on hold"; held posts show their state.
             {% endif %}
         </div>
 
-        <p class="text-[0.9375rem] leading-relaxed text-stone-800" :class="open ? '' : 'line-clamp-3'">{{ post.caption }}</p>
+        {% include "approvals/partials/_channel_copy.html" %}
 
         {% if post.channel_media %}
         {# Some channels publish their own media: show what each one sends. #}
@@ -82,7 +82,7 @@ already-approved posts get "Put on hold"; held posts show their state.
 
         <div class="px-5 py-4 border-t border-stone-100 flex flex-wrap items-center gap-2 bg-stone-50">
             {% if post.client_pending %}
-            <button hx-post="{% url 'client_portal:approve' post_id=post.id %}" hx-swap="none"
+            <button hx-post="{% url 'client_portal:approve' post_id=post.id %}" hx-vals='{"review_stamp": "{{ post.review_stamp }}"}' hx-swap="none"
                     class="px-4 py-2 text-[0.8125rem] font-semibold rounded-full text-white transition-all hover:-translate-y-px" style="background:#18794E;">Approve</button>
             <button @click="panel = panel === 'changes' ? null : 'changes'"
                     class="px-4 py-2 text-[0.8125rem] font-semibold rounded-full" style="background:#FEFCE8;color:#A15C00;border:1px solid rgba(234,179,8,0.25);">Request changes</button>
@@ -96,7 +96,7 @@ already-approved posts get "Put on hold"; held posts show their state.
             {% elif post.client_approved %}
             <span class="text-[0.8125rem] text-stone-500 inline-flex items-center gap-1.5 mr-1">
                 <svg class="w-[15px] h-[15px]" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9 12l2 2 4-4"/></svg>
-                You approved this. Scheduled to publish
+                Approved, awaiting scheduling.
             </span>
             <button @click="panel = panel === 'hold' ? null : 'hold'"
                     class="px-4 py-2 text-[0.8125rem] font-semibold rounded-full inline-flex items-center gap-1.5" style="background:#F5F3FF;color:#6D28D9;border:1px solid rgba(124,58,237,0.2);">

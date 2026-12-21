@@ -992,7 +992,9 @@ class TestTokenRefresh:
         assert token == "fresh-token"
         assert refresh.call_count == 1
 
-    def test_analytics_refresh_does_not_enqueue_a_duplicate_backfill(self, workspace):
+    def test_analytics_refresh_does_not_enqueue_a_duplicate_backfill(
+        self, workspace, django_capture_on_commit_callbacks
+    ):
         from apps.analytics.tasks import _analytics_provider_and_token
 
         account = self._account(workspace, expires_in=timedelta(minutes=2))
@@ -1006,6 +1008,7 @@ class TestTokenRefresh:
         with (
             patch("apps.analytics.tasks._resolve_provider", return_value=provider),
             patch("apps.analytics.tasks.backfill_account_analytics") as backfill,
+            django_capture_on_commit_callbacks(execute=True),
         ):
             _, token = _analytics_provider_and_token(account)
 

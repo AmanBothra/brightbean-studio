@@ -2,10 +2,10 @@
 
 import functools
 
+from django.contrib.auth import logout
 from django.shortcuts import redirect
 
-from apps.members.models import WorkspaceMembership
-from apps.workspaces.models import Workspace
+from .services import client_membership
 
 
 def portal_auth_required(view_func):
@@ -27,25 +27,12 @@ def portal_auth_required(view_func):
         if not workspace_id:
             return redirect("client_portal:magic_link_expired")
 
-        try:
-            workspace = Workspace.objects.get(id=workspace_id)
-        except Workspace.DoesNotExist:
-            return redirect("client_portal:magic_link_expired")
-
-        # Verify user has client membership in this workspace
-        membership = (
-            WorkspaceMembership.objects.filter(
-                user=request.user,
-                workspace=workspace,
-            )
-            .select_related("custom_role")
-            .first()
-        )
-
+        membership = client_membership(request.user, workspace_id)
         if not membership:
+            logout(request)
             return redirect("client_portal:magic_link_expired")
 
-        request.portal_workspace = workspace
+        request.portal_workspace = membership.workspace
         request.portal_membership = membership
 
         return view_func(request, *args, **kwargs)

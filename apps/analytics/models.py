@@ -10,6 +10,15 @@ from __future__ import annotations
 from django.db import models
 
 
+class AnalyticsBackfillRequest(models.Model):
+    """Durable intent to queue a historical sync after account changes commit."""
+
+    account = models.OneToOneField(
+        "social_accounts.SocialAccount", on_delete=models.CASCADE, primary_key=True, related_name="+"
+    )
+    requested_at = models.DateTimeField(auto_now=True)
+
+
 class AccountInsightsSnapshot(models.Model):
     """One row per (account, metric, day) — the daily account-level series.
 

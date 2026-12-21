@@ -33,6 +33,7 @@ from apps.social_accounts.oauth_aliases import from_url_slug, redirect_uri_from_
 from apps.social_accounts.oauth_pkce import issue_pkce_verifier, pkce_kwargs
 from apps.social_accounts.provider_factory import _get_provider_for_platform
 from apps.social_accounts.views import (
+    InstagramAccountAlreadyConnectedError,
     _create_or_update_account,
     _get_configured_platforms,
     _normalize_mastodon_instance_url,
@@ -41,6 +42,7 @@ from apps.social_accounts.views import (
     promote_meta_user_token,
     resolve_page_account_token,
 )
+from providers.instagram_unified import InstagramUnifiedProvider
 
 from .models import ConnectionLink, ConnectionLinkUsage, OnboardingChecklist
 
@@ -335,6 +337,10 @@ def connection_oauth_start(request, token):
         "token": token,
         "code_verifier": code_verifier,
     }
+    if platform == "instagram_login":
+        request.session[CONNECTION_LINK_OAUTH_SESSION_KEY]["instagram_login_mode"] = (
+            "unified" if isinstance(provider, InstagramUnifiedProvider) else "legacy"
+        )
 
     redirect_uri = _build_connection_redirect_uri(request, platform)
     auth_url = provider.get_auth_url(redirect_uri, state, **pkce_kwargs(code_verifier))
@@ -422,6 +428,8 @@ def connection_oauth_callback(request, platform):
         extra_creds: dict = {}
         if platform == PlatformCredential.Platform.MASTODON:
             extra_creds = _resolve_mastodon_extra_creds(session_data)
+        elif platform == "instagram_login" and session_data.get("instagram_login_mode"):
+            extra_creds["instagram_login_mode"] = session_data["instagram_login_mode"]
 
         provider = _get_provider_for_platform(platform, org.id, **extra_creds)
         redirect_uri = redirect_uri_from_request(request)
@@ -430,9 +438,14 @@ def connection_oauth_callback(request, platform):
         # Handle Facebook/Instagram multi-page: derive every Page token from a
         # long-lived user token and connect all publishable accounts exposed by
         # the login. Connection links are the bulk/agency onboarding path.
-        if platform in (
-            PlatformCredential.Platform.FACEBOOK,
-            PlatformCredential.Platform.INSTAGRAM,
+        unified = isinstance(provider, InstagramUnifiedProvider)
+        if (
+            platform
+            in (
+                PlatformCredential.Platform.FACEBOOK,
+                PlatformCredential.Platform.INSTAGRAM,
+            )
+            or unified
         ) and hasattr(provider, "get_user_pages"):
             tokens, promoted = promote_meta_user_token(provider, platform, tokens)
             user_expires_at = (
@@ -481,32 +494,43 @@ def connection_oauth_callback(request, platform):
                         avatar_url=page.get("picture", ""),
                         follower_count=page.get("followers_count", 0),
                     )
-                    account = _create_or_update_account(
-                        workspace_id=workspace_id,
-                        platform=platform,
-                        profile=page_profile,
-                        access_token=access_token,
-                        # The Page token IS the credential. Storing the user
-                        # token alongside it as a generic refresh token would
-                        # later have the refresh path overwrite a Page token
-                        # with a user token — the wrong identity entirely.
-                        refresh_token=None,
-                        # A Page token derived from a long-lived user token does
-                        # not expire, so no expiry is the truthful record. But
-                        # when the promotion fell back we are holding the
-                        # short-lived token, and a Page token minted from it
-                        # dies with it — store that expiry or the health and
-                        # publish checks skip the account until it just fails.
-                        expires_in=None if promoted else tokens.expires_in,
-                        facebook_user_access_token=tokens.access_token if platform == "instagram" else None,
-                        facebook_user_token_expires_at=user_expires_at,
-                        # Instagram-via-Facebook receives its webhooks through
-                        # the linked Page, so remember which Page to subscribe.
-                        webhook_target_id=page.get("page_id", ""),
-                        messaging_access=False
-                        if platform == "instagram" and not page.get("access_token")
-                        else page.get("can_message"),
-                    )
+                    try:
+                        account = _create_or_update_account(
+                            workspace_id=workspace_id,
+                            platform=platform,
+                            profile=page_profile,
+                            access_token=access_token,
+                            # The Page token IS the credential. Storing the user
+                            # token alongside it as a generic refresh token would
+                            # later have the refresh path overwrite a Page token
+                            # with a user token — the wrong identity entirely.
+                            refresh_token=None,
+                            # A Page token derived from a long-lived user token does
+                            # not expire, so no expiry is the truthful record. But
+                            # when the promotion fell back we are holding the
+                            # short-lived token, and a Page token minted from it
+                            # dies with it — store that expiry or the health and
+                            # publish checks skip the account until it just fails.
+                            expires_in=None if promoted else tokens.expires_in,
+                            facebook_user_access_token=tokens.access_token if platform == "instagram" else None,
+                            facebook_user_token_expires_at=user_expires_at,
+                            # Instagram-via-Facebook receives its webhooks through
+                            # the linked Page, so remember which Page to subscribe.
+                            webhook_target_id=page.get("page_id", ""),
+                            messaging_access=False
+                            if platform == "instagram" and not page.get("access_token")
+                            else page.get("can_message"),
+                            **(
+                                {
+                                    "instagram_login_mode": "unified",
+                                    "instagram_business_id": page.get("instagram_business_id", ""),
+                                }
+                                if unified
+                                else {}
+                            ),
+                        )
+                    except InstagramAccountAlreadyConnectedError as exc:
+                        account = exc.account
                     ConnectionLinkUsage.objects.get_or_create(
                         connection_link=link,
                         social_account=account,
@@ -520,7 +544,9 @@ def connection_oauth_callback(request, platform):
                     )
                 return redirect("onboarding:connection_page", token=token)
             request.session["connection_link_error"] = (
-                "No Facebook Pages or linked Instagram professional accounts were found for this login."
+                "No Instagram professional accounts were shared with this login."
+                if unified
+                else "No Facebook Pages or linked Instagram professional accounts were found for this login."
             )
             return redirect("onboarding:connection_page", token=token)
 
@@ -540,6 +566,8 @@ def connection_oauth_callback(request, platform):
             social_account=account,
         )
 
+    except InstagramAccountAlreadyConnectedError as exc:
+        ConnectionLinkUsage.objects.get_or_create(connection_link=link, social_account=exc.account)
     except Exception:
         logger.exception("Connection link OAuth callback failed for %s", platform)
         # Store error in session to display on connection page

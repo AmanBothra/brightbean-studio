@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.calendar.models import PostingSlot, Queue, QueueEntry, RecurrenceRule
+from apps.calendar.recurrence import generate_recurring_posts
 from apps.calendar.services import (
     QueueFullError,
     _next_slot_datetimes,
@@ -22,7 +23,6 @@ from apps.calendar.services import (
     repair_future_published_scheduled_at,
     reslot_to_next_available,
 )
-from apps.calendar.tasks import generate_recurring_posts
 from apps.calendar.views import _day_view_data
 from apps.composer.models import PlatformPost, Post
 from apps.members.models import OrgMembership, WorkspaceMembership
@@ -717,7 +717,7 @@ class RecurringPostTimezoneTests(TestCase):
         )
 
         fixed_now = datetime(2026, 3, 1, 12, 0, tzinfo=zoneinfo.ZoneInfo("UTC"))
-        with patch("apps.calendar.tasks.timezone.now", return_value=fixed_now):
+        with patch("apps.calendar.recurrence.timezone.now", return_value=fixed_now):
             generated = generate_recurring_posts()
 
         self.assertGreater(generated, 0)
@@ -758,8 +758,8 @@ class RecurringPostTimezoneTests(TestCase):
         # horizon to keep the generated set tiny.
         fixed_now = datetime(2026, 6, 16, 20, 0, tzinfo=zoneinfo.ZoneInfo("UTC"))
         with (
-            patch("apps.calendar.tasks.timezone.now", return_value=fixed_now),
-            patch("apps.calendar.tasks.LOOKAHEAD_DAYS", 3),
+            patch("apps.calendar.recurrence.timezone.now", return_value=fixed_now),
+            patch("apps.calendar.recurrence.LOOKAHEAD_DAYS", 3),
         ):
             generate_recurring_posts()
 
@@ -818,7 +818,7 @@ class RecurringPostPlatformExtraTests(TestCase):
         )
 
         fixed_now = datetime(2026, 3, 1, 12, 0, tzinfo=utc)
-        with patch("apps.calendar.tasks.timezone.now", return_value=fixed_now):
+        with patch("apps.calendar.recurrence.timezone.now", return_value=fixed_now):
             generated = generate_recurring_posts()
 
         self.assertGreater(generated, 0)
@@ -865,7 +865,7 @@ class RecurringPostPublishabilityTests(TestCase):
             post=source, frequency=RecurrenceRule.Frequency.WEEKLY, interval=1, end_date=date(2026, 3, 31)
         )
 
-        with patch("apps.calendar.tasks.timezone.now", return_value=datetime(2026, 3, 1, 12, 0, tzinfo=utc)):
+        with patch("apps.calendar.recurrence.timezone.now", return_value=datetime(2026, 3, 1, 12, 0, tzinfo=utc)):
             self.assertGreater(generate_recurring_posts(), 0)
         return PlatformPost.objects.filter(post__workspace=ws).exclude(post=source)
 

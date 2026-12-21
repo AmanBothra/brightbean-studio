@@ -11,6 +11,7 @@ from apps.approvals import services as approval_services
 from apps.approvals.models import ApprovalAction, PostComment
 from apps.common.htmx import toast_response
 from apps.composer.models import Post
+from apps.composer.review import review_stamp
 from apps.composer.services import annotate_channel_media
 from apps.members.models import WorkspaceMembership
 
@@ -123,10 +124,20 @@ def portal_approval_queue(request):
     """Posts pending client approval, plus already-approved/held (pre-publish) posts."""
     workspace = request.portal_workspace
 
+    from apps.composer.models import PlatformPost
+
     base = (
         Post.objects.for_workspace(workspace.id)
         .select_related("author")
-        .prefetch_related("platform_posts__social_account", "media_attachments__media_asset")
+        .prefetch_related(
+            Prefetch(
+                "platform_posts",
+                queryset=PlatformPost.objects.filter(
+                    status__in=["pending_client", "approved", "on_hold"]
+                ).select_related("social_account"),
+            ),
+            "media_attachments__media_asset",
+        )
     )
     pending_posts = list(
         base.filter(platform_posts__status="pending_client").distinct().order_by("scheduled_at", "-created_at")
@@ -136,6 +147,7 @@ def portal_approval_queue(request):
     # client may still want to hold.
     decided_posts = list(
         base.filter(platform_posts__status__in=["approved", "on_hold"])
+        .exclude(pk__in=[p.pk for p in pending_posts])
         .distinct()
         .order_by(F("scheduled_at").asc(nulls_first=True), "-created_at")[:50]
     )
@@ -174,6 +186,8 @@ def portal_approval_queue(request):
         post.client_approved = "approved" in child_statuses
     # Show the media each channel publishes, not only the post's attachments.
     annotate_channel_media(all_posts, workspace)
+    for post in all_posts:
+        post.review_stamp = review_stamp(post.platform_posts.all(), "pending_client")
 
     return render(
         request,
@@ -197,13 +211,16 @@ def portal_approve(request, post_id):
     comment_text = request.POST.get("comment", "")
 
     try:
-        approval_services.approve_post(post, request.user, workspace, comment_text)
+        if not approval_services.approve_post(
+            post, request.user, workspace, comment_text, stamp=request.POST.get("review_stamp")
+        ):
+            return _portal_error(request, "The review has changed. Reload and try again.")
     except ValueError as e:
         return _portal_error(request, str(e))
 
     if request.htmx:
         return _portal_response(
-            post.id, "approved", tone="success", title="Approved", body="Thanks — scheduled to publish."
+            post.id, "approved", tone="success", title="Approved", body="Approved, awaiting scheduling."
         )
     return redirect("client_portal:approval_queue")
 
@@ -219,7 +236,8 @@ def portal_request_changes(request, post_id):
     comment_text = request.POST.get("comment", "")
 
     try:
-        approval_services.request_changes(post, request.user, workspace, comment_text)
+        if not approval_services.request_changes(post, request.user, workspace, comment_text):
+            return _portal_error(request, "The review has changed. Reload and try again.")
     except ValueError as e:
         return _portal_error(request, str(e))
 
@@ -241,7 +259,8 @@ def portal_reject(request, post_id):
     comment_text = request.POST.get("comment", "")
 
     try:
-        approval_services.reject_post(post, request.user, workspace, comment_text)
+        if not approval_services.reject_post(post, request.user, workspace, comment_text):
+            return _portal_error(request, "The review has changed. Reload and try again.")
     except ValueError as e:
         return _portal_error(request, str(e))
 
@@ -261,7 +280,8 @@ def portal_request_hold(request, post_id):
     comment_text = request.POST.get("comment", "")
 
     try:
-        approval_services.request_hold(post, request.user, workspace, comment_text)
+        if not approval_services.request_hold(post, request.user, workspace, comment_text):
+            return _portal_error(request, "The review has changed. Reload and try again.")
     except ValueError as e:
         return _portal_error(request, str(e))
 

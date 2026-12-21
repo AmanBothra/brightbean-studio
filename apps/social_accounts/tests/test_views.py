@@ -16,11 +16,14 @@ from django.utils.dateparse import parse_datetime
 from apps.social_accounts.models import SocialAccount
 from apps.social_accounts.views import (
     OAUTH_SESSION_KEY,
+    InstagramAccountAlreadyConnectedError,
+    _create_or_update_account,
     _sign_state,
     _unsign_state,
     promote_meta_user_token,
 )
 from providers.exceptions import OAuthError
+from providers.instagram_unified import InstagramUnifiedProvider
 from providers.types import AccountProfile, OAuthTokens
 
 
@@ -404,6 +407,76 @@ class TestReconnectView:
 
 @pytest.mark.django_db
 class TestOAuthCallbackView:
+    @pytest.mark.parametrize(
+        "existing_platform,existing_mode,requested_platform,requested_mode",
+        [
+            ("instagram", "legacy", "instagram_login", "unified"),
+            ("instagram_login", "unified", "instagram", "legacy"),
+            ("instagram_login", "unified", "instagram_login", "legacy"),
+        ],
+    )
+    def test_instagram_identity_has_one_channel_across_login_methods(
+        self, workspace, existing_platform, existing_mode, requested_platform, requested_mode
+    ):
+        original = SocialAccount.objects.create(
+            workspace=workspace,
+            platform=existing_platform,
+            account_platform_id="same-ig-id",
+            account_name="Client Instagram",
+            instagram_login_mode=existing_mode,
+            oauth_access_token="original-test-token",
+        )
+        with patch("apps.social_accounts.views.subscribe_account_webhooks_task") as subscribe:
+            with pytest.raises(InstagramAccountAlreadyConnectedError) as error:
+                _create_or_update_account(
+                    workspace_id=workspace.pk,
+                    platform=requested_platform,
+                    profile=AccountProfile(platform_id="same-ig-id", name="Client Instagram"),
+                    access_token="another-test-token",
+                    instagram_login_mode=requested_mode,
+                )
+            subscribe.assert_not_called()
+        assert error.value.account.pk == original.pk
+        assert SocialAccount.objects.filter(workspace=workspace, account_platform_id="same-ig-id").count() == 1
+        original.refresh_from_db()
+        assert original.oauth_access_token == "original-test-token"
+
+    @override_settings(
+        PLATFORM_CREDENTIALS_FROM_ENV={
+            "instagram_login": {"unified_config_id": "config", "unified_app_id": "app", "unified_app_secret": "secret"}
+        }
+    )
+    def test_unified_login_selects_and_persists_the_granted_instagram_account(self, authenticated_client, workspace):
+        provider = InstagramUnifiedProvider(
+            {"unified_config_id": "config", "unified_app_id": "app", "unified_app_secret": "secret"}
+        )
+        provider.exchange_code = MagicMock(return_value=OAuthTokens(access_token="integration-token"))
+        provider.get_user_pages = MagicMock(
+            return_value=[
+                {
+                    "id": "ig-1",
+                    "name": "Client",
+                    "handle": "client",
+                    "access_token": "integration-token",
+                    "instagram_business_id": "business",
+                }
+            ]
+        )
+        connect = reverse("social_accounts:connect", kwargs={"workspace_id": workspace.id})
+        response = authenticated_client.post(connect, {"platform": "instagram_login"})
+        state = parse_qs(urlparse(response.url).query)["state"][0]
+        callback = reverse("social_accounts:oauth_callback", kwargs={"platform": "instagram_login"})
+        with patch("apps.social_accounts.views._get_provider_for_platform", return_value=provider):
+            response = authenticated_client.get(callback, {"state": state, "code": "code"})
+        assert response.url == reverse("social_accounts:select_account")
+        with patch("apps.social_accounts.views.subscribe_account_webhooks_task"):
+            response = authenticated_client.post(response.url, {"selected_pages": ["ig-1"]})
+        assert response.status_code == 302
+        account = SocialAccount.objects.get(workspace=workspace, platform="instagram_login", account_platform_id="ig-1")
+        assert account.instagram_login_mode == "unified"
+        assert account.instagram_business_id == "business"
+        assert account.oauth_access_token == "integration-token"
+
     def test_error_parameter_shows_message(self, authenticated_client):
         url = reverse("social_accounts:oauth_callback", kwargs={"platform": "facebook"})
         response = authenticated_client.get(url, {"error": "access_denied", "error_description": "User denied"})

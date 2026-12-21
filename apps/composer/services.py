@@ -121,6 +121,8 @@ def create_post(
     from apps.composer.models import PlatformPost, Post, PostMedia
     from apps.media_library.models import MediaAsset
 
+    if workspace.is_archived:
+        raise ValueError("Restore this workspace before creating posts.")
     if status not in _INITIAL_STATUSES:
         raise ValueError(
             f"create_post can only initialise status in {sorted(_INITIAL_STATUSES)}; "
@@ -251,20 +253,16 @@ def transition_platform_post(
     """
     from django.db import transaction
 
-    from apps.composer.models import PlatformPost
-
-    # Approval workflow gate — Codex review (PR #53) flagged that the
-    # ``POST /posts/{id}/schedule`` route reached this function with
-    # ``target_status="scheduled"`` and bypassed the approval check
-    # ``create_post`` enforces. The gate belongs here so EVERY path that
-    # promotes a draft to scheduled (REST `/schedule` route, any future
-    # MCP transition tool, the composer's HTMX `transition_platform_post`
-    # view) is covered.
-    if target_status == "scheduled":
-        _require_approval_gate_passes(platform_post.post.workspace)
-        require_publishable(platform_post)
+    from apps.composer.models import PlatformPost, Post
 
     with transaction.atomic():
+        parent = Post.objects.select_for_update().get(pk=platform_post.post_id)
+        locked = PlatformPost.objects.select_for_update().get(pk=platform_post.pk, post=parent)
+        if locked.status != platform_post.status:
+            raise ValueError("Post status changed. Reload the post before updating the schedule.")
+        if target_status == "scheduled":
+            _require_approval_gate_passes(parent.workspace)
+            require_publishable(locked)
         platform_post.transition_to(target_status)
         # Always include ``updated_at`` — Django docs: when ``update_fields``
         # is explicit, ``auto_now`` fields are NOT touched unless listed.
@@ -296,7 +294,7 @@ def transition_platform_post(
             update_fields.add("published_at")  # set by transition_to
         platform_post.save(update_fields=list(update_fields))
 
-    sync_post_scheduled_at(platform_post.post)
+        sync_post_scheduled_at(platform_post.post)
     return platform_post
 
 
@@ -539,6 +537,7 @@ def annotate_channel_media(posts, workspace) -> None:
     resolve in one query.
     """
     from apps.composer.models import resolve_media_assets
+    from apps.composer.review import revision
 
     override_ids = list(
         dict.fromkeys(aid for post in posts for pp in post.platform_posts.all() for aid in pp.media_override_ids)
@@ -556,6 +555,8 @@ def annotate_channel_media(posts, workspace) -> None:
             own = [by_id[aid] for aid in pp.media_override_ids if aid in by_id]
             has_own = has_own or bool(own)
             assets = own or shared
+            if pp.status in {"pending_review", "pending_client"}:
+                pp.displayed_revision = revision(pp, assets=assets)
             account = pp.social_account
             label = account.get_platform_display()
             if platform_counts[account.platform] > 1:

@@ -147,7 +147,8 @@ class TestInvitees:
         assert response.status_code == 302
         assert response.url != CUSTOM
         user = User.objects.get(email="invitee@example.com")
-        assert OrgMembership.objects.filter(user=user, organization=invitation.organization).exists()
+        assert OrgMembership.objects.get(user=user).organization_id == invitation.organization_id
+        assert user.last_workspace_id is None
 
     def test_invite_mode_invitee_google_signup(self, settings, custom_signup_url, google, invitation):
         settings.SIGNUP_MODE = "invite"
@@ -156,7 +157,8 @@ class TestInvitees:
         assert response.status_code == 302
         assert response.url != CUSTOM
         user = User.objects.get(email="invitee@gmail.com")
-        assert OrgMembership.objects.filter(user=user, organization=invitation.organization).exists()
+        assert OrgMembership.objects.get(user=user).organization_id == invitation.organization_id
+        assert user.last_workspace_id is None
 
     def test_closed_mode_invitee_is_sent_to_custom_url(self, settings, client, custom_signup_url, invitation):
         """An invite cannot create an account in closed mode, so the link must not promise one."""

@@ -1,5 +1,6 @@
 """Models for the Unified Social Inbox (F-3.1)."""
 
+import re
 import uuid
 
 from django.conf import settings
@@ -52,7 +53,7 @@ class InboxMessage(models.Model):
     )
     sender_name = models.CharField(max_length=255)
     sender_handle = models.CharField(max_length=255, blank=True, default="")
-    sender_avatar_url = models.URLField(max_length=500, blank=True, default="")
+    sender_avatar_url = models.URLField(max_length=2000, blank=True, default="")
     body = models.TextField(blank=True, default="")
     sentiment = models.CharField(
         max_length=10,
@@ -123,6 +124,24 @@ class InboxMessage(models.Model):
     @property
     def platform(self):
         return self.social_account.platform
+
+    @property
+    def display_handle(self):
+        from providers.meta_messaging import INSTAGRAM_DM_PLATFORMS
+
+        if self.message_type == self.MessageType.DM and self.platform in INSTAGRAM_DM_PLATFORMS:
+            return (self.extra or {}).get("sender_username", "")
+        return self.sender_handle
+
+    @property
+    def sender_profile_url(self):
+        from providers.meta_messaging import INSTAGRAM_DM_PLATFORMS
+
+        if self.message_type == self.MessageType.DM and self.platform in INSTAGRAM_DM_PLATFORMS:
+            username = self.display_handle
+            if isinstance(username, str) and re.fullmatch(r"[A-Za-z0-9._]{1,30}", username):
+                return f"https://www.instagram.com/{username}/"
+        return ""
 
     @property
     def attachments(self):

@@ -1,9 +1,7 @@
 """Per-organization storage-quota resolution + enforcement.
 
-The single chokepoint is ``apps.media_library.services.create_asset``,
-which calls ``enforce_storage_quota`` before persisting a new asset.
-Both the cookie-authenticated UI and the Agent API flow through that
-service, so quota policy is consistent across surfaces by construction.
+Upload, conversion, edit and restore services serialize increases to the
+organization's active file sizes. Historical versions are excluded.
 
 Resolution order (high → low precedence):
 

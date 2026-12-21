@@ -609,6 +609,15 @@ class InstagramLoginProvider(SocialProvider):
             poll_state=self.credentials.get("meta_dm_poll_state"),
         )
 
+    def get_dm_user_profile(self, access_token: str, peer_id: str) -> dict:
+        return self._request(
+            "GET",
+            f"{API_BASE}/{peer_id}",
+            access_token=access_token,
+            params={"fields": "id,name,username,profile_pic"},
+            timeout=10,
+        ).json()
+
     def reply_to_message(
         self,
         access_token: str,

@@ -517,6 +517,11 @@ _GOOGLE_CREDENTIALS = {
 _INSTAGRAM_LOGIN_CREDENTIALS = {
     "app_id": env("PLATFORM_INSTAGRAM_APP_ID", default=""),
     "app_secret": env("PLATFORM_INSTAGRAM_APP_SECRET", default=""),
+    # New Meta apps use an Instagram-compatible Facebook Login for Business
+    # configuration. Reuse the Meta app credentials, not an account token.
+    "unified_config_id": env("PLATFORM_INSTAGRAM_UNIFIED_CONFIG_ID", default=""),
+    "unified_app_id": _META_CREDENTIALS["app_id"],
+    "unified_app_secret": _META_CREDENTIALS["app_secret"],
     "human_agent_enabled": env.bool("PLATFORM_INSTAGRAM_HUMAN_AGENT_ENABLED", default=False),
 }
 # Threads has its own app identity: a Meta app carrying the "Access the Threads

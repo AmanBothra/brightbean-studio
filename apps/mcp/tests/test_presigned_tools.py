@@ -12,6 +12,7 @@ import json
 from datetime import timedelta
 
 import pytest
+from background_task.models import Task
 from django.utils import timezone
 
 from apps.mcp.protocol import INVALID_PARAMS
@@ -61,11 +62,6 @@ def s3_seam(monkeypatch):
     monkeypatch.setattr(ml_storage, "head_object_size", lambda key: 5_000_000)
     monkeypatch.setattr(ml_storage, "read_object_head_bytes", lambda key, n=32: MP4[:n])
     monkeypatch.setattr(ml_storage, "delete_object", lambda key: None)
-    # Record (rather than run) processing enqueues so tests can assert finalize
-    # actually queues the background task instead of silently stubbing it out.
-    process_calls: list = []
-    monkeypatch.setattr(ml_tasks, "process_media_asset", lambda *a, **k: process_calls.append(a[0] if a else None))
-    monkeypatch.process_calls = process_calls
     return monkeypatch
 
 
@@ -142,7 +138,7 @@ class TestFinalizeMediaUpload:
         assert asset.workspace_id == ws.id
         assert asset.file.name  # points at the stored key
         # finalize must enqueue background processing exactly once for the asset.
-        assert s3_seam.process_calls == [media["id"]]
+        assert Task.objects.get_task(ml_tasks.process_media_asset.name, args=[media["id"]]).count() == 1
 
     def test_cross_tenant_upload_id_is_not_found(self, s3_seam):
         user_a, _ws_a, _sa_a = _make_user_with_workspace("ten-a@example.com", OWNER)
@@ -165,6 +161,11 @@ class TestFinalizeMediaUpload:
 
         assert _text(b1)["id"] == _text(b2)["id"]
         assert MediaAsset.objects.count() == 1
+        jobs = Task.objects.get_task(ml_tasks.process_media_asset.name, args=[_text(b1)["id"]])
+        assert jobs.count() == 1
+        jobs.delete()
+        _call(client, "finalize_media_upload", {"upload_id": upload_id})
+        assert jobs.count() == 1
 
     def test_expired_upload_rejected(self, s3_seam):
         user, _ws, _sa = _make_user_with_workspace("exp-oauth@example.com", OWNER)

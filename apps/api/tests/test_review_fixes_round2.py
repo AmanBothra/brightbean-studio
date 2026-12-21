@@ -657,7 +657,7 @@ class TestHeaderIdempotencyKeyReleasedOnError:
 # ===========================================================================
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 class TestReverseM2mInvalidation:
     """Codex flagged that the previous signal handler ran a fresh
     ``ApiKey.objects.filter(social_accounts=instance)`` after the M2M

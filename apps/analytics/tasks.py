@@ -1587,7 +1587,9 @@ def sync_all_account_analytics() -> None:
     from apps.social_accounts.models import AnalyticsPlatformConfig, SocialAccount
 
     from . import services
+    from .backfills import retry_pending_backfills
 
+    retry_pending_backfills()
     # Filter on the same predicate the page and the agent API use, not just the
     # admin toggle. A platform with no analytics API at all (DEV.to, Bluesky,
     # ...) is "enabled" as far as AnalyticsPlatformConfig is concerned, and the

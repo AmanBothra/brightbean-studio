@@ -162,6 +162,9 @@ def test_rejected_edit_removes_the_version_and_rewinds_current(asset, user):
 
     media = asset(_png_bytes(600, 400))
     first = create_version(asset=media, file=media.file, change_description="v1", created_by=user)
+    process_image_edit.now(str(first.id), {"rotate": 90})
+    media.refresh_from_db()
+    assert media.current_version_id == first.pk
     second = create_version(asset=media, file=media.file, change_description="v2", created_by=user)
 
     with override_settings(MEDIA_LIBRARY_MAX_IMAGE_PIXELS=200_000):
@@ -238,3 +241,91 @@ def test_rejected_edit_preserves_the_shared_source_file(asset, user):
     media.refresh_from_db()
     assert media.file.name
     assert default_storage.exists(media.file.name)
+
+
+@pytest.mark.django_db
+def test_completed_edit_promotes_bytes_and_restore_keeps_original(asset, user):
+    from PIL import Image
+
+    from apps.media_library.services import create_version, restore_version
+    from apps.media_library.tasks import process_image_edit
+
+    original = _png_bytes(120, 60)
+    media = asset(original)
+    version = create_version(media, media.file, "Resize", user)
+    media.refresh_from_db()
+    assert not media.current_version_id
+    process_image_edit.now(str(version.pk), {"resize": {"width": 40, "height": 20}})
+    media.refresh_from_db()
+    version.refresh_from_db()
+    assert not version.is_pending
+    assert media.file.name == version.file.name
+    assert media.file_size == media.file.size
+    assert media.mime_type == "image/png"
+    assert media.file.name.endswith(".png")
+    with Image.open(media.file) as image:
+        assert image.format == "PNG"
+        assert image.size == (40, 20)
+    restored = restore_version(media, media.versions.get(version_number=0), user)
+    assert media.current_version_id == restored.pk
+    assert media.file.read() == original
+
+
+@pytest.mark.django_db
+def test_late_edit_cannot_replace_more_recent_result(asset, user):
+    from apps.media_library.services import create_version
+    from apps.media_library.tasks import process_image_edit
+
+    media = asset(_png_bytes(90, 60))
+    a = create_version(media, media.file, "First", user)
+    b = create_version(media, media.file, "Second", user)
+    process_image_edit.now(str(b.pk), {"rotate": 90})
+    process_image_edit.now(str(a.pk), {"rotate": 180})
+    media.refresh_from_db()
+    assert media.current_version_id == b.pk
+    assert (media.width, media.height) == (60, 90)
+
+
+@pytest.mark.django_db
+def test_video_trim_between_keyframes_promotes_a_playable_clip(tmp_path, asset, user):
+    import shutil
+    import subprocess
+
+    from apps.media_library.services import create_version, extract_video_metadata
+    from apps.media_library.tasks import process_video_trim
+
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg and ffprobe are required for the real video integration test")
+    source = tmp_path / "source.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=128x96:rate=24:duration=5",
+            "-c:v",
+            "libx264",
+            "-g",
+            "120",
+            str(source),
+        ],
+        check=True,
+        timeout=30,
+    )
+    media = asset(source.read_bytes(), filename="source.mp4")
+    media.media_type = "video"
+    media.duration = 5
+    media.save()
+    edit = create_version(media, media.file, "Trim", user)
+    process_video_trim.now(str(edit.pk), 1, 3)
+    media.refresh_from_db()
+    assert media.current_version_id == edit.pk
+    assert media.file_size == media.file.size
+    assert media.mime_type == "video/mp4"
+    info = extract_video_metadata(media.file.path)
+    assert (info["width"], info["height"]) == (128, 96)
+    assert info["duration_seconds"] == pytest.approx(2, abs=0.1)
+    assert media.duration == info["duration_seconds"]

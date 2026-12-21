@@ -297,6 +297,38 @@ def test_attachment_hint_starts_hidden(logged_in, inbox_workspace, inbox_account
 
 
 @pytest.mark.django_db
+def test_instagram_conversation_displays_profile_instead_of_scoped_id(logged_in, inbox_workspace, inbox_account):
+    inbox_account.platform = "instagram_login"
+    inbox_account.save(update_fields=["platform"])
+    message = _dm(inbox_account, "123456789", "one", minutes_ago=0, extra={"sender_username": "customer.name"})
+    message.sender_name = "Customer Name"
+    message.sender_avatar_url = "https://cdn.example/avatar.jpg"
+    message.save()
+    html = logged_in.get(
+        f"/workspace/{inbox_workspace.id}/inbox/{message.id}/", HTTP_HX_REQUEST="true"
+    ).content.decode()
+    assert "@customer.name" in html and "@123456789" not in html
+    assert "https://www.instagram.com/customer.name/" in html
+    assert "https://cdn.example/avatar.jpg" in html
+    assert "@customer.name" in _feed(logged_in, inbox_workspace, "?q=customer.name")
+
+
+@pytest.mark.django_db
+def test_empty_instagram_bubbles_explain_unavailable_content(logged_in, inbox_workspace, inbox_account):
+    inbox_account.platform = "instagram_login"
+    inbox_account.save(update_fields=["platform"])
+    first = _dm(inbox_account, "psid-1", "unsupported", minutes_ago=2, extra={"is_unsupported": True})
+    first.body = ""
+    second = _dm(inbox_account, "psid-1", "blank", minutes_ago=1, extra={"direction": "outbound"})
+    second.body = ""
+    InboxMessage.objects.bulk_create([first, second])
+    html = logged_in.get(f"/workspace/{inbox_workspace.id}/inbox/{second.id}/", HTTP_HX_REQUEST="true").content.decode()
+    assert "This message is unsupported by the platform" in html
+    assert "Message content unavailable." in html
+    assert html.count("View in Instagram") == 2
+
+
+@pytest.mark.django_db
 def test_conversation_renders_items_without_an_author(logged_in, inbox_workspace, inbox_account):
     """Authors go null when a teammate is deleted or an API key has no issuer."""
     older = _dm(inbox_account, "psid-1", "first", minutes_ago=10)

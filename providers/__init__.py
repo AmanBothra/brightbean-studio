@@ -15,6 +15,7 @@ from .facebook import FacebookProvider
 from .google_business import GoogleBusinessProvider
 from .instagram import InstagramProvider
 from .instagram_login import InstagramLoginProvider
+from .instagram_unified import InstagramUnifiedProvider
 from .linkedin import LINKEDIN_RESERVED_CHARS
 from .linkedin_company import LinkedInCompanyProvider
 from .linkedin_personal import LinkedInPersonalProvider
@@ -125,4 +126,11 @@ def get_provider(platform: str, credentials: dict | None = None) -> SocialProvid
 
         env_creds = getattr(settings, "PLATFORM_CREDENTIALS_FROM_ENV", {})
         credentials = env_creds.get(platform, {})
+    if platform == "instagram_login":
+        mode = credentials.get("instagram_login_mode")
+        unified = all(credentials.get(key) for key in ("unified_config_id", "unified_app_id", "unified_app_secret"))
+        if mode == "unified" and not unified:
+            raise ValueError("Instagram Unified Login app credentials are missing.")
+        if mode != "legacy" and unified:
+            return InstagramUnifiedProvider(credentials=credentials)
     return provider_cls(credentials=credentials)

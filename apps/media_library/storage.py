@@ -264,3 +264,19 @@ def delete_object(storage_key: str) -> None:
     Delegates to ``default_storage`` so the same key normalization applies.
     """
     default_storage.delete(storage_key)
+
+
+def move_upload(source: str, destination: str) -> None:
+    """Promote an immutable staging key without downloading a large video."""
+    if is_s3_backend():
+        client, bucket = _client_and_bucket()
+        client.copy_object(
+            Bucket=bucket, Key=_normalize(destination), CopySource={"Bucket": bucket, "Key": _normalize(source)}
+        )
+        default_storage.delete(source)
+    else:
+        from pathlib import Path
+
+        target = Path(default_storage.path(destination))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        Path(default_storage.path(source)).replace(target)

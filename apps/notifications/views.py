@@ -17,7 +17,7 @@ from .models import (
 @require_GET
 def notification_drawer(request):
     """HTMX partial: renders the 50 most recent notifications for the drawer."""
-    notifications = Notification.objects.filter(user=request.user).order_by("-created_at")[:50]
+    notifications = Notification.in_app_for(request.user).order_by("-created_at")[:50]
     return render(
         request,
         "notifications/partials/drawer.html",
@@ -34,7 +34,7 @@ def notification_list(request):
     event_type = request.GET.get("event_type", "")
     read_status = request.GET.get("read_status", "")
 
-    qs = Notification.objects.filter(user=request.user)
+    qs = Notification.in_app_for(request.user)
 
     if event_type:
         qs = qs.filter(event_type=event_type)
@@ -72,7 +72,7 @@ def notification_list(request):
 @require_POST
 def mark_as_read(request, notification_id):
     """Mark a single notification as read."""
-    Notification.objects.filter(id=notification_id, user=request.user, is_read=False).update(
+    Notification.in_app_for(request.user).filter(id=notification_id, is_read=False).update(
         is_read=True, read_at=timezone.now()
     )
 
@@ -85,7 +85,7 @@ def mark_as_read(request, notification_id):
 @require_POST
 def mark_all_read(request):
     """Mark all notifications as read."""
-    Notification.objects.filter(user=request.user, is_read=False).update(is_read=True, read_at=timezone.now())
+    Notification.in_app_for(request.user).filter(is_read=False).update(is_read=True, read_at=timezone.now())
 
     if request.htmx:
         return notification_drawer(request)
@@ -96,7 +96,7 @@ def mark_all_read(request):
 @require_GET
 def unread_count(request):
     """JSON endpoint for polling unread badge count."""
-    count = Notification.objects.filter(user=request.user, is_read=False).count()
+    count = Notification.in_app_for(request.user).filter(is_read=False).count()
     return JsonResponse({"count": count})
 
 

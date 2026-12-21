@@ -11,6 +11,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import QuerySet
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -19,6 +20,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.common.validators import is_valid_hex_color
 from apps.composer.models import ContentCategory, PlatformPost, Post
+from apps.composer.review import review_stamp
 from apps.members.decorators import can_edit_post, membership_permissions, require_permission, require_post_edit
 from apps.members.models import WorkspaceMembership
 from apps.social_accounts.models import SocialAccount
@@ -27,7 +29,7 @@ from apps.workspaces.models import Workspace
 from .forms import RecurrenceForm
 from .holidays import get_holidays_for_range
 from .models import CustomCalendarEvent, PostingSlot, Queue, QueueEntry, RecurrenceRule
-from .tasks import configure_series, skip_occurrence
+from .recurrence import configure_series, skip_occurrence
 
 # Common timezones for the publish page timezone dropdown
 COMMON_TIMEZONES = [
@@ -649,7 +651,7 @@ def _get_tab_context(request, workspace, tab: str) -> dict:
 
     membership = getattr(request, "workspace_membership", None)
     perms = membership.effective_permissions if membership else {}
-    can_approve = perms.get("approve_posts", False)
+    can_approve = perms.get("approve_posts", False) and request.workspace_membership.workspace_role != "client"
     is_client = bool(membership and membership.workspace_role == "client")
 
     # Batch the expandable-panel comments in one query (avoid a per-post N+1).
@@ -673,11 +675,13 @@ def _get_tab_context(request, workspace, tab: str) -> dict:
         post.visible_comments = comments_by_post.get(post.id, [])
         # Actionability follows the child platforms, not the aggregate Post.status
         # (a lower-ranked sibling like draft must not mask a pending child).
-        post.is_actionable = any(pp.status in ("pending_review", "pending_client") for pp in post.platform_posts.all())
+        post.is_actionable = any(pp.status == "pending_review" for pp in post.platform_posts.all())
     # Reviewers approve the media each channel publishes, not only the post's attachments.
     from apps.composer.services import annotate_channel_media
 
     annotate_channel_media(posts, workspace)
+    for post in posts:
+        post.review_stamp = review_stamp(post.platform_posts.all(), "pending_review")
 
     # Pill counts in one conditional-aggregate query (was 6 separate COUNTs).
     counts = (
@@ -1180,6 +1184,7 @@ def publish_tab_sent(request, workspace_id):
 
 @login_required
 @require_POST
+@transaction.atomic
 def reschedule_post(request, workspace_id):
     """HTMX endpoint for drag-and-drop rescheduling of a single PlatformPost."""
     from apps.composer.services import _require_approval_gate_passes, require_publishable, sync_post_scheduled_at
@@ -1191,8 +1196,12 @@ def reschedule_post(request, workspace_id):
     if not platform_post_id or not new_datetime_str:
         return JsonResponse({"error": "platform_post_id and new_datetime required"}, status=400)
 
+    # Use the same parent-before-channel order as worker and approval claims.
+    get_object_or_404(
+        Post.objects.select_for_update(of=("self",)), platform_posts__pk=platform_post_id, workspace=workspace
+    )
     pp = get_object_or_404(
-        PlatformPost.objects.select_related("post__workspace", "post__author"),
+        PlatformPost.objects.select_for_update(of=("self",)).select_related("post__workspace", "post__author"),
         id=platform_post_id,
         post__workspace=workspace,
     )
@@ -1237,6 +1246,12 @@ def reschedule_post(request, workspace_id):
         new_dt = datetime.fromisoformat(new_datetime_str)
         if new_dt.tzinfo is None:
             new_dt = new_dt.replace(tzinfo=tz)
+        if (
+            pp.status == "scheduled"
+            and not perms.get("publish_directly")
+            and (new_dt <= current_time() or post.author_id != request.user.pk)
+        ):
+            return JsonResponse({"error": "Only your own future schedule can be moved."}, status=403)
         pp.scheduled_at = new_dt
         # Dropping a draft or a failed chip onto the calendar is an implicit
         # (re)schedule / retry: move it into "scheduled" so the publisher picks
@@ -1338,6 +1353,7 @@ def _sync_queue_entries(touched):
 
 @login_required
 @require_POST
+@transaction.atomic
 def bulk_platform_action(request, workspace_id):
     """Bulk draft / delete / publish on the checkbox-selected PlatformPosts.
 
@@ -1376,13 +1392,17 @@ def bulk_platform_action(request, workspace_id):
     if action == "publish" and not perms.get("publish_directly", False):
         return JsonResponse({"error": "You do not have permission to publish directly."}, status=403)
 
+    # Serialize selection and changes against worker claims and calendar moves.
+    parents = PlatformPost.objects.filter(id__in=pp_ids, post__workspace=workspace).values("post_id")
+    list(Post.objects.select_for_update().filter(pk__in=parents).order_by("pk").values_list("pk", flat=True))
     # Ordered by the time each row is currently due, because the publish branch
     # staggers same-channel rows in iteration order — an unordered ``id__in``
     # would hand out those offsets in arbitrary database order and could publish
     # a later-scheduled Queue post ahead of an earlier one. Rows with no time at
     # all (drafts) sort last, then by creation so the order is fully determined.
     pps = list(
-        PlatformPost.objects.filter(id__in=pp_ids, post__workspace=workspace)
+        PlatformPost.objects.select_for_update(of=("self",))
+        .filter(id__in=pp_ids, post__workspace=workspace)
         .select_related("post", "social_account")
         .annotate(effective_at=Coalesce("scheduled_at", "post__scheduled_at"))
         .order_by(F("effective_at").asc(nulls_last=True), "post__created_at", "id")

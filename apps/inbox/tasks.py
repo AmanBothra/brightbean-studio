@@ -2,10 +2,12 @@
 
 import logging
 import re
+import time
 from datetime import timedelta
 from functools import partial
 from typing import Any
 
+import httpx
 from background_task import background
 from django.conf import settings
 from django.db import transaction
@@ -19,12 +21,13 @@ from apps.notifications.engine import notify
 from apps.notifications.models import EventType
 from apps.social_accounts.models import SocialAccount
 from providers import get_provider
-from providers.exceptions import ProviderError, QuotaExceededError, TokenExpiredError
+from providers.exceptions import ProviderError, QuotaExceededError, RateLimitError, TokenExpiredError
 from providers.google_errors import google_error_reasons
-from providers.meta_messaging import META_DM_PLATFORMS
+from providers.meta_messaging import INSTAGRAM_DM_PLATFORMS, META_DM_PLATFORMS
 
-from .conversations import inherit_dm_assignee, inherit_outbound_status
+from .conversations import canonical_dm_message_id, inherit_dm_assignee, inherit_outbound_status
 from .models import InboxMessage, InboxSLAConfig
+from .profiles import due_instagram_profiles, inherit_instagram_dm_profile, store_instagram_dm_profile
 from .sentiment import analyze_sentiment
 from .youtube_cadence import YouTubeCadence
 
@@ -608,6 +611,7 @@ class InboxSyncEngine:
             meta_dm_poll_state=getattr(messages, "poll_state", None),
             routine_state=routine_state,
         )
+        request_instagram_dm_profiles(account)
 
     @staticmethod
     def _restart_routine(account, walking: bool, *, drop_page: bool) -> tuple[str, object, int, object] | None:
@@ -752,6 +756,11 @@ class InboxSyncEngine:
     @transaction.atomic
     def _upsert_message(self, account, msg, notify=True, related_post_id=None):
         """Create or update an inbox message, deduplicating by platform_message_id."""
+        platform_message_id = (
+            canonical_dm_message_id(account, msg.platform_message_id)
+            if msg.message_type == "dm"
+            else msg.platform_message_id
+        )
         defaults = {
             "workspace": account.workspace,
             "sender_name": msg.sender_name,
@@ -775,22 +784,22 @@ class InboxSyncEngine:
         if related_post_id:
             defaults["related_post_id"] = related_post_id
 
-        legacy_id = _legacy_platform_message_id(account, msg.platform_message_id)
+        legacy_id = _legacy_platform_message_id(account, platform_message_id)
         if (
             legacy_id
             and not InboxMessage.objects.filter(
-                social_account=account, platform_message_id=msg.platform_message_id
+                social_account=account, platform_message_id=platform_message_id
             ).exists()
         ):
             # Re-key the old row in place, so it is updated below rather than
             # duplicated, and keeps its replies, status and assignment.
             InboxMessage.objects.filter(social_account=account, platform_message_id=legacy_id).update(
-                platform_message_id=msg.platform_message_id
+                platform_message_id=platform_message_id
             )
 
         obj, created = InboxMessage.objects.select_for_update().get_or_create(
             social_account=account,
-            platform_message_id=msg.platform_message_id,
+            platform_message_id=platform_message_id,
             defaults=defaults,
         )
         if not created:
@@ -802,9 +811,24 @@ class InboxSyncEngine:
                 and obj.sender_name
             ):
                 defaults["sender_name"] = obj.sender_name
-            if (obj.extra or {}).get("is_deleted"):
+            if msg.message_type == "dm" and account.platform in INSTAGRAM_DM_PLATFORMS:
+                if obj.extra.get("sender_profile_refresh_after") and obj.sender_name not in {
+                    obj.sender_handle,
+                    obj.extra.get("sender_username"),
+                }:
+                    defaults["sender_name"] = obj.sender_name
+                if not defaults["sender_avatar_url"]:
+                    defaults["sender_avatar_url"] = obj.sender_avatar_url
+            if (obj.extra or {}).get("is_deleted") or defaults["extra"].get("is_deleted"):
                 defaults["body"] = ""
                 defaults["extra"].update(is_deleted=True, attachments=[])
+            elif msg.message_type == "dm" and account.platform in META_DM_PLATFORMS:
+                # A historical API response can omit content that was delivered
+                # by a webhook. Preserve that content until an explicit deletion.
+                if not msg.text:
+                    defaults["body"] = obj.body
+                if not msg.extra.get("attachments") and obj.attachments:
+                    defaults["extra"]["attachments"] = obj.attachments
             for key, value in defaults.items():
                 setattr(obj, key, value)
             obj.save(update_fields=list(defaults))
@@ -812,6 +836,7 @@ class InboxSyncEngine:
             obj.sentiment = analyze_sentiment(obj.body)
             obj.save(update_fields=["sentiment"])
             inherit_dm_assignee(obj)
+            inherit_instagram_dm_profile(obj)
             if msg.extra.get("direction") == "outbound":
                 inherit_outbound_status(obj)
             elif notify:
@@ -893,6 +918,56 @@ class InboxSyncEngine:
 INBOX_SYNC_INTERVAL_SECONDS = 5 * 60  # every 5 minutes
 # Queue priority of a sync someone opening the inbox waits on (default tasks: 0).
 _OPEN_SYNC_PRIORITY = 10
+
+
+@background(schedule=0)
+def refresh_instagram_dm_profiles(account_id: str, peer_id: str | None = None):
+    """Fetch missing/stale customer profiles in bounded background batches."""
+    from apps.publisher.engine import _resolve_publish_credentials
+
+    account = SocialAccount.objects.filter(
+        pk=account_id,
+        platform__in=INSTAGRAM_DM_PLATFORMS,
+        connection_status=SocialAccount.ConnectionStatus.CONNECTED,
+    ).first()
+    if not account or not account.oauth_access_token or account.needs_reconnect:
+        return
+    peers = list(
+        due_instagram_profiles(account, peer_id)
+        .order_by("sender_handle")
+        .values_list("sender_handle", flat=True)
+        .distinct()[:10]
+    )
+    provider = get_provider(account.platform, _resolve_publish_credentials(account))
+    started = time.monotonic()
+    for index, peer in enumerate(peers):
+        if index and time.monotonic() - started >= 20:
+            break
+        try:
+            profile = provider.get_dm_user_profile(account.oauth_access_token, peer)
+        except (ProviderError, httpx.HTTPError) as exc:
+            logger.info("Instagram DM profile lookup failed for account %s: %s", account.id, type(exc).__name__)
+            raw = getattr(exc, "raw_response", {}) or {}
+            error = raw.get("error", {}) if isinstance(raw, dict) else {}
+            consent_required = isinstance(error, dict) and error.get("code") == 230
+            store_instagram_dm_profile(account, peer, {}, consent_required=consent_required)
+            if isinstance(exc, (RateLimitError, TokenExpiredError)):
+                return
+        else:
+            store_instagram_dm_profile(account, peer, profile)
+        if index + 1 < len(peers):
+            time.sleep(0.5)
+    if peer_id is None and due_instagram_profiles(account).exists():
+        refresh_instagram_dm_profiles(account_id, schedule=5, remove_existing_tasks=True)
+
+
+def request_instagram_dm_profiles(account, peer_id=None):
+    if account.platform not in INSTAGRAM_DM_PLATFORMS or not due_instagram_profiles(account, peer_id).exists():
+        return
+    try:
+        refresh_instagram_dm_profiles(str(account.pk), peer_id, priority=5, remove_existing_tasks=True)
+    except Exception:
+        logger.exception("Could not queue Instagram DM profiles for account %s", account.pk)
 
 
 def _open_sync_accounts(workspace_id, account_ids=None):

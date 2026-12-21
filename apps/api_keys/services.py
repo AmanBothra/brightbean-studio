@@ -27,6 +27,7 @@ from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.utils import timezone
 
 from apps.api_keys.models import ApiKey
@@ -133,6 +134,7 @@ class IssuedKey:
     plaintext_token: str
 
 
+@transaction.atomic
 def issue_api_key(
     *,
     workspace,
@@ -238,7 +240,6 @@ def update_api_key(api_key: ApiKey, *, editor, permissions: list[str], social_ac
     ``post_save`` and ``m2m_changed`` signals bust the ``verify_token`` row
     cache immediately — the new scope applies on the very next API request.
     """
-    from django.db import transaction
 
     from apps.members.models import (
         PERMISSION_KEYS,
@@ -297,7 +298,8 @@ def revoke_api_key(api_key: ApiKey) -> None:
     if api_key.revoked_at is None:
         api_key.revoked_at = timezone.now()
         api_key.save(update_fields=["revoked_at"])
-    invalidate_api_key_cache(api_key)
+    else:
+        invalidate_api_key_cache(api_key)
 
 
 def invalidate_api_key_cache(api_key: ApiKey) -> None:
@@ -316,7 +318,12 @@ def invalidate_api_key_cache(api_key: ApiKey) -> None:
         changes — same reasoning, applied to the permissions intersection
         and expiry check.
     """
-    cache.delete(_active_cache_key(api_key.lookup_prefix))
+    key = _active_cache_key(api_key.lookup_prefix)
+    cache.delete(key)
+    # A concurrent reader can repopulate the old scope before our commit.
+    using = api_key._state.db
+    if transaction.get_connection(using).in_atomic_block:
+        transaction.on_commit(lambda: cache.delete(key), using=using)
 
 
 # ---------------------------------------------------------------------------
@@ -357,7 +364,9 @@ def verify_token(raw: str) -> ApiKey | None:
             return None
         # Only cache active rows — revocations should not be paper-tigered
         # by a stale "active" entry.
-        if api_key.is_active:
+        # Never publish an uncommitted scope to other requests. A rollback
+        # would otherwise leave permissions in cache that never took effect.
+        if api_key.is_active and transaction.get_autocommit():
             cache.set(cache_key, api_key, REVOCATION_CACHE_TTL)
 
     if not api_key.is_active:
@@ -400,6 +409,7 @@ def _issuer_still_authorized(api_key: ApiKey) -> bool:
     return WorkspaceMembership.objects.filter(
         user_id=api_key.issued_by_id,
         workspace_id=api_key.workspace_id,
+        workspace__is_archived=False,
     ).exists()
 
 

@@ -160,15 +160,6 @@ def upload(
         release_idempotent_claim(api_key=request.api_key, idempotency_key=effective_key)
         raise
 
-    # Mirror the cookie-auth UI's behavior: queue async processing for
-    # thumbnails, dimensions, duration, and platform-specific variants.
-    # See [apps/media_library/views.py:162]. Without this, processing_status
-    # stays at ``pending`` forever and dependent fields stay at their zero
-    # defaults.
-    from apps.media_library.tasks import process_media_asset
-
-    process_media_asset(str(asset.id))
-
     body = MediaAssetResponse.from_asset(asset)
     status_code = 201
     log_audit_entry(

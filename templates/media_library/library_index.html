@@ -382,19 +382,20 @@ function mediaLibrary() {
 
         xhr.addEventListener('load', () => {
           completed++;
-          if (xhr.status >= 200 && xhr.status < 300) {
+          const error = xhr.response?.results?.[0]?.errors?.join(', ') || xhr.response?.error;
+          if (xhr.status >= 200 && xhr.status < 300 && !error) {
             this.uploadQueue[index].status = 'complete';
             this.uploadQueue[index].progress = 100;
           } else {
             this.uploadQueue[index].status = 'error';
-            this.uploadQueue[index].error = 'Upload failed';
+            this.uploadQueue[index].error = error || 'Upload failed';
           }
           if (completed === total) {
             setTimeout(() => {
               this.uploading = false;
               this.uploadQueue = [];
               htmx.trigger('#asset-grid', 'uploadsComplete');
-            }, 800);
+            }, this.uploadQueue.some(file => file.error) ? 8000 : 800);
           }
         });
 
@@ -406,12 +407,13 @@ function mediaLibrary() {
             setTimeout(() => {
               this.uploading = false;
               htmx.trigger('#asset-grid', 'uploadsComplete');
-            }, 800);
+            }, this.uploadQueue.some(file => file.error) ? 8000 : 800);
           }
         });
 
         xhr.open('POST', '{% url "media_library:upload" workspace_id=workspace.id %}');
         xhr.setRequestHeader('X-CSRFToken', csrfToken);
+        xhr.responseType = 'json';
         xhr.send(formData);
       });
     },

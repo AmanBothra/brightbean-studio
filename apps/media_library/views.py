@@ -6,7 +6,7 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.http import FileResponse, Http404, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -14,15 +14,15 @@ from apps.common.validators import normalize_tags
 from apps.members.decorators import require_org_role, require_permission
 
 from .models import MediaAsset, MediaFolder
+from .quotas import StorageQuotaExceededError
 from .services import (
     ProtectedAssetError,
     create_asset,
     create_folder,
-    create_version,
     delete_asset,
+    queue_asset_edit,
     restore_version,
 )
-from .tasks import process_image_edit, process_media_asset, process_video_trim
 from .validators import get_accepted_file_types
 
 
@@ -129,6 +129,26 @@ def library_index(request, workspace_id):
 # ──────────────────────────────────────────────────────────────
 
 
+def _upload_response(request, results, workspace=None):
+    errors = [item for item in results if item["status"] == "error"]
+    if request.htmx:
+        assets = MediaAsset.objects.filter(pk__in=[r["id"] for r in results if r["status"] == "ok"])
+        template = "_asset_grid_items.html" if workspace else "_shared_asset_grid_items.html"
+        return render(
+            request,
+            "media_library/_upload_results.html",
+            {
+                "items_template": "media_library/" + template,
+                "assets": assets,
+                "workspace": workspace,
+                "is_admin": workspace is None,
+                "errors": errors,
+            },
+        )
+    status = 413 if results and all(r.get("code") == "quota" for r in results) else 200
+    return JsonResponse({"results": results}, status=status)
+
+
 @login_required
 @require_permission("upload_media")
 @require_POST
@@ -158,9 +178,16 @@ def upload(request, workspace_id):
                 uploaded_by=request.user,
                 folder=folder,
             )
-            # Enqueue background processing
-            process_media_asset(str(asset.id))
             results.append({"id": str(asset.id), "status": "ok"})
+        except StorageQuotaExceededError:
+            results.append(
+                {
+                    "filename": uploaded_file.name,
+                    "status": "error",
+                    "code": "quota",
+                    "errors": ["Storage limit reached. Free up space or choose a smaller file."],
+                }
+            )
         except ValidationError as e:
             results.append(
                 {
@@ -170,19 +197,7 @@ def upload(request, workspace_id):
                 }
             )
 
-    # If HTMX request, return the new asset cards
-    if request.htmx:
-        assets = MediaAsset.objects.filter(id__in=[r["id"] for r in results if r["status"] == "ok"])
-        return render(
-            request,
-            "media_library/_asset_grid_items.html",
-            {
-                "assets": assets,
-                "workspace": workspace,
-            },
-        )
-
-    return JsonResponse({"results": results})
+    return _upload_response(request, results, workspace)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -233,7 +248,7 @@ def asset_detail(request, workspace_id, asset_id):
         pk=asset_id,
     )
 
-    versions = asset.versions.all()[:10]
+    versions = asset.versions.filter(is_pending=False)[:10]
 
     context = {
         "asset": asset,
@@ -266,85 +281,10 @@ def asset_edit(request, workspace_id, asset_id):
         raise Http404
 
     if request.method == "POST":
-        if asset.media_type in (MediaAsset.MediaType.IMAGE, MediaAsset.MediaType.GIF):
-            operations = {}
-            # Parse and validate crop data
-            if request.POST.get("crop_x") is not None and request.POST.get("crop_x") != "":
-                try:
-                    crop_x = int(request.POST["crop_x"])
-                    crop_y = int(request.POST["crop_y"])
-                    crop_w = int(request.POST["crop_width"])
-                    crop_h = int(request.POST["crop_height"])
-                    if crop_x < 0 or crop_y < 0 or crop_w <= 0 or crop_h <= 0:
-                        raise ValueError("Crop dimensions must be positive")
-                    operations["crop"] = {
-                        "x": crop_x,
-                        "y": crop_y,
-                        "width": crop_w,
-                        "height": crop_h,
-                    }
-                except ValueError, TypeError:
-                    return JsonResponse({"error": "Invalid crop parameters"}, status=400)
-            if request.POST.get("rotate"):
-                try:
-                    rotate_val = int(request.POST["rotate"])
-                    if rotate_val not in (0, 90, 180, 270):
-                        raise ValueError("Rotate must be 0, 90, 180, or 270")
-                    operations["rotate"] = rotate_val
-                except ValueError, TypeError:
-                    return JsonResponse({"error": "Invalid rotate parameter"}, status=400)
-            if request.POST.get("flip"):
-                flip_val = request.POST["flip"]
-                if flip_val not in ("horizontal", "vertical"):
-                    return JsonResponse({"error": "Invalid flip parameter"}, status=400)
-                operations["flip"] = flip_val
-            if request.POST.get("resize_width") and request.POST.get("resize_height"):
-                try:
-                    rw = int(request.POST["resize_width"])
-                    rh = int(request.POST["resize_height"])
-                    if rw <= 0 or rh <= 0 or rw > 10000 or rh > 10000:
-                        raise ValueError("Resize dimensions out of range")
-                    operations["resize"] = {"width": rw, "height": rh}
-                except ValueError, TypeError:
-                    return JsonResponse({"error": "Invalid resize parameters"}, status=400)
-
-            if operations:
-                # Build change description
-                parts = []
-                if "crop" in operations:
-                    parts.append(f"Cropped to {operations['crop']['width']}x{operations['crop']['height']}")
-                if "rotate" in operations:
-                    parts.append(f"Rotated {operations['rotate']}deg")
-                if "flip" in operations:
-                    parts.append(f"Flipped {operations['flip']}")
-                if "resize" in operations:
-                    parts.append(f"Resized to {operations['resize']['width']}x{operations['resize']['height']}")
-                description = ", ".join(parts)
-
-                version = create_version(
-                    asset=asset,
-                    file=asset.file,
-                    change_description=description,
-                    created_by=request.user,
-                )
-                process_image_edit(str(version.id), operations)
-
-        elif asset.media_type == MediaAsset.MediaType.VIDEO:
-            start = request.POST.get("trim_start")
-            end = request.POST.get("trim_end")
-            if start is not None and end is not None:
-                start_seconds = float(start)
-                end_seconds = float(end)
-                description = f"Trimmed to {start_seconds:.1f}s - {end_seconds:.1f}s"
-
-                version = create_version(
-                    asset=asset,
-                    file=asset.file,
-                    change_description=description,
-                    created_by=request.user,
-                )
-                process_video_trim(str(version.id), start_seconds, end_seconds)
-
+        try:
+            queue_asset_edit(asset, request.POST, request.user)
+        except ValidationError as exc:
+            return JsonResponse({"error": exc.messages[0]}, status=400)
         return redirect("media_library:asset_detail", workspace_id=workspace.id, asset_id=asset.id)
 
     context = {
@@ -686,7 +626,7 @@ def version_list(request, workspace_id, asset_id):
         pk=asset_id,
     )
 
-    versions = asset.versions.all()
+    versions = asset.versions.filter(is_pending=False)
 
     return render(
         request,
@@ -708,12 +648,21 @@ def version_restore(request, workspace_id, asset_id, version_id):
         MediaAsset.objects.for_workspace(workspace.id),
         pk=asset_id,
     )
-    version = get_object_or_404(asset.versions, pk=version_id)
+    version = get_object_or_404(asset.versions, pk=version_id, is_pending=False)
 
-    restore_version(asset, version, request.user)
+    try:
+        restore_version(asset, version, request.user)
+    except ValidationError as exc:
+        return HttpResponse(exc.messages[0], status=400, content_type="text/plain")
+    except ProtectedAssetError:
+        return HttpResponse("This media is being published. Try restoring it after publishing finishes.", status=409)
+    except StorageQuotaExceededError:
+        return HttpResponse(
+            "Restoring this version would exceed your storage limit. Free up space and retry.", status=413
+        )
 
     if request.htmx:
-        versions = asset.versions.all()
+        versions = asset.versions.filter(is_pending=False)
         return render(
             request,
             "media_library/_version_list.html",
@@ -854,8 +803,16 @@ def shared_upload(request):
                 uploaded_file=uploaded_file,
                 uploaded_by=request.user,
             )
-            process_media_asset(str(asset.id))
             results.append({"id": str(asset.id), "status": "ok"})
+        except StorageQuotaExceededError:
+            results.append(
+                {
+                    "filename": uploaded_file.name,
+                    "status": "error",
+                    "code": "quota",
+                    "errors": ["Storage limit reached. Free up space or choose a smaller file."],
+                }
+            )
         except ValidationError as e:
             results.append(
                 {
@@ -865,18 +822,7 @@ def shared_upload(request):
                 }
             )
 
-    if request.htmx:
-        assets = MediaAsset.objects.filter(id__in=[r["id"] for r in results if r["status"] == "ok"])
-        return render(
-            request,
-            "media_library/_shared_asset_grid_items.html",
-            {
-                "assets": assets,
-                "is_admin": True,
-            },
-        )
-
-    return JsonResponse({"results": results})
+    return _upload_response(request, results)
 
 
 @login_required
@@ -891,7 +837,7 @@ def shared_asset_detail(request, asset_id):
         pk=asset_id,
     )
 
-    versions = asset.versions.all()[:10]
+    versions = asset.versions.filter(is_pending=False)[:10]
     is_admin = request.org_membership and request.org_membership.org_role in ("owner", "admin")
 
     # Shared assets have no workspace. Templates branch on `is_shared_library`
@@ -924,83 +870,10 @@ def shared_asset_edit(request, asset_id):
     asset = get_object_or_404(MediaAsset.objects.shared_only(org.id), pk=asset_id)
 
     if request.method == "POST":
-        if asset.media_type in (MediaAsset.MediaType.IMAGE, MediaAsset.MediaType.GIF):
-            operations = {}
-            if request.POST.get("crop_x") is not None and request.POST.get("crop_x") != "":
-                try:
-                    crop_x = int(request.POST["crop_x"])
-                    crop_y = int(request.POST["crop_y"])
-                    crop_w = int(request.POST["crop_width"])
-                    crop_h = int(request.POST["crop_height"])
-                    if crop_x < 0 or crop_y < 0 or crop_w <= 0 or crop_h <= 0:
-                        raise ValueError("Crop dimensions must be positive")
-                    operations["crop"] = {
-                        "x": crop_x,
-                        "y": crop_y,
-                        "width": crop_w,
-                        "height": crop_h,
-                    }
-                except ValueError, TypeError:
-                    return JsonResponse({"error": "Invalid crop parameters"}, status=400)
-            if request.POST.get("rotate"):
-                try:
-                    rotate_val = int(request.POST["rotate"])
-                    if rotate_val not in (0, 90, 180, 270):
-                        raise ValueError("Rotate must be 0, 90, 180, or 270")
-                    operations["rotate"] = rotate_val
-                except ValueError, TypeError:
-                    return JsonResponse({"error": "Invalid rotate parameter"}, status=400)
-            if request.POST.get("flip"):
-                flip_val = request.POST["flip"]
-                if flip_val not in ("horizontal", "vertical"):
-                    return JsonResponse({"error": "Invalid flip parameter"}, status=400)
-                operations["flip"] = flip_val
-            if request.POST.get("resize_width") and request.POST.get("resize_height"):
-                try:
-                    rw = int(request.POST["resize_width"])
-                    rh = int(request.POST["resize_height"])
-                    if rw <= 0 or rh <= 0 or rw > 10000 or rh > 10000:
-                        raise ValueError("Resize dimensions out of range")
-                    operations["resize"] = {"width": rw, "height": rh}
-                except ValueError, TypeError:
-                    return JsonResponse({"error": "Invalid resize parameters"}, status=400)
-
-            if operations:
-                parts = []
-                if "crop" in operations:
-                    parts.append(f"Cropped to {operations['crop']['width']}x{operations['crop']['height']}")
-                if "rotate" in operations:
-                    parts.append(f"Rotated {operations['rotate']}deg")
-                if "flip" in operations:
-                    parts.append(f"Flipped {operations['flip']}")
-                if "resize" in operations:
-                    parts.append(f"Resized to {operations['resize']['width']}x{operations['resize']['height']}")
-                description = ", ".join(parts)
-
-                version = create_version(
-                    asset=asset,
-                    file=asset.file,
-                    change_description=description,
-                    created_by=request.user,
-                )
-                process_image_edit(str(version.id), operations)
-
-        elif asset.media_type == MediaAsset.MediaType.VIDEO:
-            start = request.POST.get("trim_start")
-            end = request.POST.get("trim_end")
-            if start is not None and end is not None:
-                start_seconds = float(start)
-                end_seconds = float(end)
-                description = f"Trimmed to {start_seconds:.1f}s - {end_seconds:.1f}s"
-
-                version = create_version(
-                    asset=asset,
-                    file=asset.file,
-                    change_description=description,
-                    created_by=request.user,
-                )
-                process_video_trim(str(version.id), start_seconds, end_seconds)
-
+        try:
+            queue_asset_edit(asset, request.POST, request.user)
+        except ValidationError as exc:
+            return JsonResponse({"error": exc.messages[0]}, status=400)
         return redirect("media_library_org:shared_asset_detail", asset_id=asset.id)
 
     context = {
@@ -1105,7 +978,7 @@ def shared_version_list(request, asset_id):
         raise Http404
     asset = get_object_or_404(MediaAsset.objects.shared_only(org.id), pk=asset_id)
 
-    versions = asset.versions.all()
+    versions = asset.versions.filter(is_pending=False)
     is_admin = request.org_membership and request.org_membership.org_role in ("owner", "admin")
 
     return render(

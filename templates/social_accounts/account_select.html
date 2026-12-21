@@ -12,7 +12,7 @@
         </div>
         {% endif %}
         <h2 class="text-xl font-semibold text-stone-900">Select Account{{ pages|length|pluralize }}</h2>
-        <p class="text-sm text-stone-500 mt-1">Your {% if platform == "youtube" %}YouTube{% else %}{{ platform|title }}{% endif %} login has access to multiple accounts. Select which one{{ pages|length|pluralize }} to connect.</p>
+        <p class="text-sm text-stone-500 mt-1">{% if platform == "instagram_login" %}Select the Instagram account{{ pages|length|pluralize }} you want to connect.{% else %}Your {% if platform == "youtube" %}YouTube{% else %}{{ platform|title }}{% endif %} login has access to multiple accounts. Select which one{{ pages|length|pluralize }} to connect.{% endif %}</p>
     </div>
 
     <form method="post" action="{% url 'social_accounts:select_account' %}">
@@ -55,7 +55,9 @@
                     {% if page.category %}
                     <p class="text-xs text-stone-400">{{ page.category }}</p>
                     {% endif %}
-                    {% if not page.can_publish %}
+                    {% if page.other_login_connected %}
+                    <p class="text-xs text-emerald-600 mt-0.5">Already connected through another Instagram login method</p>
+                    {% elif not page.can_publish %}
                     <p class="text-xs text-amber-600 mt-0.5">Missing Facebook content publishing access</p>
                     {% elif page.already_connected %}
                     <p class="text-xs text-emerald-600 mt-0.5">Already connected &middot; select to refresh</p>

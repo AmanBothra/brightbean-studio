@@ -3,9 +3,12 @@
 import logging
 import os
 import tempfile
+from datetime import timedelta
 
 from background_task import background
 from django.core.files.base import File
+from django.db import transaction
+from django.utils import timezone
 
 from .models import MediaAsset, MediaAssetVersion
 from .services import (
@@ -15,9 +18,11 @@ from .services import (
     extract_video_metadata,
     generate_image_thumbnail,
     generate_video_thumbnail,
+    promote_version,
     transcode_image_to_jpeg,
     trim_video,
 )
+from .staging import publish_upload, sweep_staged_uploads
 from .storage import download_to_path
 from .validators import TRANSCODED_IMAGE_MIMES
 
@@ -33,16 +38,37 @@ def process_media_asset(asset_id):
         logger.warning("MediaAsset %s not found for processing", asset_id)
         return
 
-    asset.processing_status = MediaAsset.ProcessingStatus.PROCESSING
-    asset.save(update_fields=["processing_status"])
-
+    # A worker can claim the job before the web process finishes its
+    # on_commit callback, or the web process can die before running it.
+    publish_upload(asset.pk, asset.file.name)
+    original = asset.file.name
+    # A promotion can win while Pillow or FFmpeg runs. Every state write
+    # belongs only to the input revision, including failures.
+    source = MediaAsset.objects.filter(pk=asset.pk, file=original, current_version_id=asset.current_version_id)
+    if not source.update(processing_status=MediaAsset.ProcessingStatus.PROCESSING):
+        return
     try:
         if asset.media_type in (MediaAsset.MediaType.IMAGE, MediaAsset.MediaType.GIF):
             _process_image(asset)
         elif asset.media_type == MediaAsset.MediaType.VIDEO:
             _process_video(asset)
         asset.processing_status = MediaAsset.ProcessingStatus.COMPLETED
-        asset.save(update_fields=["processing_status", "width", "height", "duration", "thumbnail", "updated_at"])
+        fields = ["processing_status", "width", "height", "duration", "thumbnail", "updated_at"]
+        if original != asset.file.name:
+            _commit_conversion(asset, original, fields)
+        else:
+            if (
+                not source.update(
+                    processing_status=asset.processing_status,
+                    width=asset.width,
+                    height=asset.height,
+                    duration=asset.duration,
+                    thumbnail=asset.thumbnail.name or "",
+                    updated_at=timezone.now(),
+                )
+                and asset.thumbnail
+            ):
+                cleanup_storage.now([asset.thumbnail.name])
     except ImageTooLargeError as exc:
         # Determinate, and the user can act on it, so say so at WARNING with the
         # dimensions rather than dumping a traceback. Still FAILED — an asset we
@@ -50,11 +76,15 @@ def process_media_asset(asset_id):
         # read, so the library can show what was wrong with it.
         logger.warning("Media asset %s rejected: %s", asset_id, exc)
         asset.processing_status = MediaAsset.ProcessingStatus.FAILED
-        asset.save(update_fields=["processing_status", "width", "height", "updated_at"])
+        source.update(
+            processing_status=asset.processing_status, width=asset.width, height=asset.height, updated_at=timezone.now()
+        )
     except Exception:
+        if original != asset.file.name:
+            cleanup_storage.now([asset.file.name, asset.thumbnail.name])
         logger.exception("Failed to process media asset %s", asset_id)
         asset.processing_status = MediaAsset.ProcessingStatus.FAILED
-        asset.save(update_fields=["processing_status"])
+        source.update(processing_status=asset.processing_status)
 
 
 def _process_image(asset):
@@ -78,12 +108,7 @@ def _process_image(asset):
 
 
 def _replace_with_jpeg(asset):
-    """Swap a HEIF/HEIC asset's stored file for a JPEG of the same picture.
-
-    The row is saved before the original is deleted, so a failure in between
-    leaves a stray HEIC in storage rather than a row pointing at a deleted
-    file.
-    """
+    """Prepare JPEG output. Commit the replacement with its metadata."""
     jpeg = transcode_image_to_jpeg(asset.file)
     old_name = asset.file.name
     stem = os.path.splitext(os.path.basename(old_name))[0] or "image"
@@ -91,11 +116,31 @@ def _replace_with_jpeg(asset):
     asset.filename = f"{os.path.splitext(asset.filename)[0] or stem}.jpg"
     asset.mime_type = "image/jpeg"
     asset.file_size = jpeg.size
-    asset.save(update_fields=["file", "filename", "mime_type", "file_size", "updated_at"])
+
+
+def _commit_conversion(asset, original, fields):
+    """Serialize conversion with edit reservations and switch their input together."""
+    from .services import reserve_replacement_quota
+
+    with transaction.atomic():
+        current = MediaAsset.objects.select_for_update().get(pk=asset.pk)
+        if current.file.name != original or current.current_version_id != asset.current_version_id:
+            cleanup_storage.now([asset.file.name, asset.thumbnail.name])
+            return
+        reserve_replacement_quota(current, asset.file_size)
+        asset.save(update_fields=[*fields, "file", "filename", "mime_type", "file_size"])
+        # Pre-0004 reservations have no pending flag. Keep the placeholder
+        # recognizable until its own task adopts it, even if conversion wins.
+        _legacy_inputs(asset, original).update(file=asset.file.name, file_size=asset.file_size)
+        asset.versions.filter(is_pending=True, file=original).update(
+            file=asset.file.name, filename=asset.filename, mime_type=asset.mime_type, file_size=asset.file_size
+        )
+    # Completed historical versions may still reference the original.
     try:
-        asset.file.storage.delete(old_name)
+        cleanup_storage.now([original])
     except Exception:
-        logger.warning("Could not delete the original HEIF %s after converting it", old_name, exc_info=True)
+        logger.warning("Could not remove the converted original %s", original, exc_info=True)
+        cleanup_storage([original])
 
 
 def _process_video(asset):
@@ -120,6 +165,39 @@ def _process_video(asset):
         os.unlink(tmp_path)
 
 
+def _legacy_inputs(asset, filename):
+    return asset.versions.filter(
+        is_pending=False,
+        filename="",
+        mime_type="",
+        file=filename,
+        width__isnull=True,
+        height__isnull=True,
+    )
+
+
+def _prepare_edit(version):
+    """Resolve the source before entering the terminal edit failure handler."""
+    asset = version.media_asset
+    if not version.is_pending:
+        # Lock in the same order as conversion. A worker may have loaded
+        # the HEIC version just before the JPEG replacement committed.
+        with transaction.atomic():
+            asset = MediaAsset.objects.select_for_update().get(pk=asset.pk)
+            if (
+                not _legacy_inputs(asset, asset.file.name)
+                .filter(pk=version.pk)
+                .update(is_pending=True, filename=asset.filename, mime_type=asset.mime_type)
+            ):
+                return False
+            version.refresh_from_db()
+            version.media_asset = asset
+    # A failed commit callback can leave the input staged. Moving it is
+    # idempotent. Propagate temporary storage errors for task-runner retry.
+    publish_upload(asset.pk, version.file.name)
+    return True
+
+
 @background(schedule=0)
 def process_image_edit(version_id, operations):
     """Apply image edits to create a new version file."""
@@ -129,63 +207,46 @@ def process_image_edit(version_id, operations):
         logger.warning("MediaAssetVersion %s not found", version_id)
         return
 
-    # ``create_version`` seeds the row by assigning the asset's own FieldFile,
-    # which copies the NAME rather than the bytes — until the edit is written,
-    # version.file and asset.file are the same stored object. Remember it so the
-    # cleanup below can tell "a file this task generated" from "the shared
-    # source", and never delete the latter out from under the asset.
+    if not _prepare_edit(version):
+        return
+    if version.mime_type in TRANSCODED_IMAGE_MIMES and version.media_asset.processing_status in (
+        MediaAsset.ProcessingStatus.PENDING,
+        MediaAsset.ProcessingStatus.PROCESSING,
+    ):
+        # The upload worker will switch this version to the JPEG under lock.
+        # A stalled upload falls back to the worker's bounded retry policy.
+        if timezone.now() - version.created_at > timedelta(minutes=10):
+            raise RuntimeError("Still waiting for HEIF conversion")
+        process_image_edit(str(version.pk), operations, schedule=5)
+        return
     source_name = version.file.name
-
     try:
-        edited_file, (width, height) = apply_image_edits(version.media_asset.file, operations)
+        edited_file, (width, height) = apply_image_edits(version.file, operations)
 
-        version.file.save(f"edited_{version.id}.jpg", edited_file, save=False)
+        suffix = os.path.splitext(edited_file.name)[1]
+        version.file.save(f"edited_{version.id}{suffix}", edited_file, save=False)
         version.width = width
         version.height = height
         version.file_size = edited_file.size if hasattr(edited_file, "size") else len(edited_file.read())
-        version.save(update_fields=["file", "width", "height", "file_size"])
+        version.filename = os.path.splitext(version.media_asset.filename)[0][:251] + suffix
+        version.mime_type = "image/png" if suffix == ".png" else "image/jpeg"
 
         thumbnail = generate_image_thumbnail(version.file)
         if thumbnail:
             version.thumbnail.save(f"thumb_v{version.id}.jpg", thumbnail, save=False)
-            version.save(update_fields=["thumbnail"])
-
-        asset = version.media_asset
-        asset.width = width
-        asset.height = height
-        asset.thumbnail = version.thumbnail
-        asset.save(update_fields=["width", "height", "thumbnail", "updated_at"])
-
-    except ImageTooLargeError as exc:
-        # The version row exists only to hold the edit result — ``create_version``
-        # seeds it with a copy of the source file — so a deterministic failure
-        # would otherwise leave a version that looks like an unchanged duplicate
-        # and will never become anything else. Retrying cannot help: the image is
-        # the size it is.
-        #
-        # ``create_version`` also pointed the asset at this row, and the FK is
-        # SET_NULL, so rewind to the version it superseded first. Deleting
-        # without that would leave an edited asset with no current version at
-        # all, which is a worse state than the one we are cleaning up.
-        logger.warning("Image edit for version %s rejected: %s", version_id, exc)
-        asset = version.media_asset
-
-        # Django does not delete FileField objects when a row goes, so dropping
-        # the version without this strands whatever was already written. It is
-        # reachable: ``apply_image_edits`` checks the SOURCE size, so an
-        # upscaling resize can succeed and then produce output too large to
-        # thumbnail, by which point version.file is already saved.
-        if version.thumbnail:
-            version.thumbnail.delete(save=False)
-        if version.file and version.file.name != source_name:
-            version.file.delete(save=False)
-
-        previous = asset.versions.exclude(pk=version.pk).order_by("-version_number").first()
-        version.delete()
-        asset.current_version = previous
-        asset.save(update_fields=["current_version", "updated_at"])
+        promote_version(version)
     except Exception:
         logger.exception("Failed to process image edit for version %s", version_id)
+        _discard_edit(version, source_name)
+
+
+def _discard_edit(version, source_name):
+    # Failed output was written to unique, unpublished storage keys. Never remove
+    # the shared source, or the output another worker already committed.
+    for field in (version.thumbnail, version.file):
+        if field and field.name != source_name:
+            cleanup_storage.now([field.name])
+    MediaAssetVersion.objects.filter(pk=version.pk, is_pending=True).delete()
 
 
 @background(schedule=0)
@@ -197,52 +258,70 @@ def process_video_trim(version_id, start_seconds, end_seconds):
         logger.warning("MediaAssetVersion %s not found", version_id)
         return
 
+    if not _prepare_edit(version):
+        return
+    source_name = version.file.name
     asset = version.media_asset
 
     try:
         with tempfile.NamedTemporaryFile(suffix=f".{asset.file_extension}", delete=False) as tmp_in:
             input_path = tmp_in.name
-        download_to_path(asset.file, input_path)
-
         output_path = f"{input_path}_trimmed.mp4"
 
         try:
+            download_to_path(version.file, input_path)
             trim_video(input_path, output_path, start_seconds, end_seconds)
 
+            metadata = extract_video_metadata(output_path)
+            if not metadata.get("width") or not metadata.get("height") or not metadata.get("duration_seconds"):
+                raise ValueError("Trimmed output contains no playable video.")
             # Wrapped, not read: ContentFile(f.read()) held the whole trimmed
             # video in memory on its way back to storage, which the upload
             # streams from disk perfectly well without.
             with open(output_path, "rb") as f:
                 version.file.save(f"trimmed_{version.id}.mp4", File(f, name=f"trimmed_{version.id}.mp4"), save=False)
-            version.duration = end_seconds - start_seconds
-
-            metadata = extract_video_metadata(output_path)
-            version.width = metadata.get("width", asset.width)
-            version.height = metadata.get("height", asset.height)
-
-            import os
+            version.duration = metadata["duration_seconds"]
+            version.width = metadata["width"]
+            version.height = metadata["height"]
 
             version.file_size = os.path.getsize(output_path)
-            version.save(update_fields=["file", "duration", "width", "height", "file_size"])
+            version.filename = os.path.splitext(asset.filename)[0][:251] + ".mp4"
+            version.mime_type = "video/mp4"
 
             thumbnail = generate_video_thumbnail(output_path)
             if thumbnail:
                 version.thumbnail.save(f"thumb_v{version.id}.jpg", thumbnail, save=False)
-                version.save(update_fields=["thumbnail"])
-
-            asset.duration = version.duration
-            asset.thumbnail = version.thumbnail
-            asset.save(update_fields=["duration", "thumbnail", "updated_at"])
+            promote_version(version)
 
         finally:
-            import os
-
             os.unlink(input_path)
             if os.path.exists(output_path):
                 os.unlink(output_path)
 
     except Exception:
         logger.exception("Failed to process video trim for version %s", version_id)
+        _discard_edit(version, source_name)
+
+
+@background(schedule=0)
+def cleanup_storage(names):
+    """Idempotent, retryable deletion. Restored versions often reuse a storage key."""
+    from django.core.files.storage import default_storage
+    from django.db.models import Q
+
+    from apps.workspaces.models import Workspace
+
+    for key in set(names):
+        if not key or "://" in key or key.startswith("/") or ".." in key.split("/"):
+            continue
+        lookup = Q(file=key) | Q(thumbnail=key)
+        if (
+            MediaAsset.objects.filter(lookup).exists()
+            or MediaAssetVersion.objects.filter(lookup).exists()
+            or Workspace.objects.filter(icon=key).exists()
+        ):
+            continue
+        default_storage.delete(key)
 
 
 # How often the recurring pending-upload sweep runs; registered on a repeating
@@ -261,8 +340,6 @@ def sweep_pending_uploads():
     """
     import contextlib
 
-    from django.utils import timezone
-
     from .models import PendingUpload
     from .storage import delete_object
 
@@ -271,6 +348,7 @@ def sweep_pending_uploads():
         with contextlib.suppress(Exception):
             delete_object(pending.storage_key)
         pending.delete()
+    sweep_staged_uploads()
 
 
 # How often the recurring orphaned-media sweep runs; registered on a repeating
@@ -280,7 +358,7 @@ ORPHANED_MEDIA_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60  # daily
 
 @background(schedule=0)
 def run_orphaned_media_sweep():
-    """Delete media assets no longer referenced by any post, idea, or template.
+    """Report unused assets. A saved library item need never be attached.
 
     Wraps ``services.sweep_orphaned_media`` (the same code path as the
     ``cleanup_orphaned_media`` command) so the cleanup runs on the shared
@@ -290,4 +368,4 @@ def run_orphaned_media_sweep():
 
     # min_age_days falls through to services.ORPHANED_MEDIA_MIN_AGE_DAYS (the
     # single source), matching the management command's default.
-    sweep_orphaned_media(log=logger.info)
+    sweep_orphaned_media(dry_run=True, log=logger.info)

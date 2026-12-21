@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.composer.models import PlatformPost, Post
+from apps.members.models import OrgMembership, WorkspaceMembership
 from apps.notifications.engine import send_batched_email_digests
 from apps.notifications.models import EventType, Notification
 from apps.organizations.models import Organization
@@ -35,6 +36,8 @@ class PublishFailureFanOutTest(TestCase):
         )
         self.org = Organization.objects.create(name="Org")
         self.workspace = Workspace.objects.create(organization=self.org, name="WS")
+        OrgMembership.objects.create(user=self.author, organization=self.org)
+        WorkspaceMembership.objects.create(user=self.author, workspace=self.workspace, workspace_role="editor")
         self.post = Post.objects.create(workspace=self.workspace, caption="hi", author=self.author)
         self.targets = [
             PlatformPost.objects.create(
@@ -55,6 +58,18 @@ class PublishFailureFanOutTest(TestCase):
     def _fail_all(self):
         for pp in self.targets:
             self.engine._fail_permanently(pp, "boom", user_message="It did not go out.")
+
+    def test_removed_author_does_not_receive_workspace_failure_details(self):
+        self._fail_all()
+        WorkspaceMembership.objects.filter(user=self.author, workspace=self.workspace).delete()
+        from apps.notifications.models import NotificationDelivery
+
+        NotificationDelivery.objects.filter(notification__user=self.author, batch_queued_at__isnull=False).update(
+            batch_queued_at=timezone.now() - timedelta(minutes=30)
+        )
+        self.assertEqual(send_batched_email_digests(), 0)
+        self.assertEqual(mail.outbox, [])
+        self.assertFalse(Notification.in_app_for(self.author).exists())
 
     def test_five_failed_targets_send_one_email(self):
         self._fail_all()

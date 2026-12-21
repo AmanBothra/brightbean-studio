@@ -1,0 +1,4 @@
+{% for error in errors %}
+<p role="alert" class="text-sm text-red-700">{{ error.filename }} · {{ error.errors|join:", " }}</p>
+{% endfor %}
+{% include items_template %}

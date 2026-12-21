@@ -53,7 +53,7 @@ tear down the toast.
             <span class="text-[0.8125rem] font-medium" x-text="selectedPosts.length + ' selected'"></span>
             <div class="w-px h-5 bg-stone-700"></div>
             <button hx-post="{% url 'approvals:bulk_action' workspace_id=workspace.id %}"
-                    hx-include="[name='post_ids']" hx-vals='{"action": "approve"}' hx-swap="none"
+                    hx-include="[name='post_ids'], .review-stamp" hx-vals='{"action": "approve"}' hx-swap="none"
                     class="px-3.5 py-1.5 text-[0.8125rem] font-semibold rounded-full bg-emerald-500 hover:bg-emerald-600 text-white">Approve all</button>
             <button @click="rejectOpen = true"
                     class="px-3.5 py-1.5 text-[0.8125rem] font-semibold rounded-full bg-red-500 hover:bg-red-600 text-white">Reject all</button>

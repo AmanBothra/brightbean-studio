@@ -15,6 +15,7 @@ import logging
 from django.db import transaction
 
 from apps.composer.models import PlatformPost, Post
+from apps.composer.review import invalidate_review, review_stamp, revision
 from apps.members.models import WorkspaceMembership
 from apps.notifications.engine import notify
 from apps.notifications.models import EventType
@@ -29,31 +30,34 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _resolve_targets(target, *, eligible_from_states=None):
-    """Normalise *target* into ``(post, [platform_posts], is_bundled)``.
+def review_stage(user, workspace):
+    """A decision applies to exactly one stage, even for a mixed post."""
+    member = (
+        WorkspaceMembership.objects.select_related("custom_role")
+        .filter(user=user, workspace=workspace, user__is_active=True, workspace__is_archived=False)
+        .first()
+    )
+    if not member or not member.effective_permissions.get("approve_posts"):
+        return None
+    return "pending_client" if member.workspace_role == WorkspaceMembership.WorkspaceRole.CLIENT else "pending_review"
 
-    ``target`` may be a :class:`Post` (returns every child whose current state
-    is in ``eligible_from_states``, or all children if not specified) or a
-    :class:`PlatformPost` (returns just that one). Eligibility filtering keeps
-    bundled actions from blowing up on already-published or already-approved
-    siblings.
-    """
-    if isinstance(target, PlatformPost):
-        return target.post, [target], False
 
-    if not isinstance(target, Post):
+def _resolve_targets(target, workspace, *, eligible_from_states):
+    """Lock the parent first, then re-read eligible channels in worker lock order."""
+    bundled = isinstance(target, Post)
+    if not bundled and not isinstance(target, PlatformPost):
         raise TypeError(f"Expected Post or PlatformPost, got {type(target).__name__}")
-
-    children = list(target.platform_posts.select_related("social_account"))
-    if eligible_from_states is not None:
-        children = [pp for pp in children if pp.status in eligible_from_states]
-    return target, children, True
+    post = Post.objects.select_for_update().get(pk=target.pk if bundled else target.post_id, workspace=workspace)
+    children = post.platform_posts.select_for_update(of=("self",)).select_related("social_account").order_by("pk")
+    if not bundled:
+        children = children.filter(pk=target.pk)
+    return post, list(children.filter(status__in=eligible_from_states)), bundled
 
 
 def _transition_or_skip(pp, target_status):
     """Transition *pp* to *target_status*, returning True on success."""
     if pp.status == target_status:
-        return True
+        return False
     if not pp.can_transition_to(target_status):
         return False
     pp.transition_to(target_status)
@@ -76,7 +80,11 @@ def _record_action(post, platform_post, user, action, comment=""):
 
 def _notify_reviewers(workspace, actor, *, post, event_type, title, body):
     """Notify every workspace member with ``approve_posts`` (except the actor)."""
-    reviewers = WorkspaceMembership.objects.filter(workspace=workspace).select_related("user", "custom_role")
+    reviewers = (
+        WorkspaceMembership.objects.filter(workspace=workspace, user__is_active=True)
+        .exclude(workspace_role="client")
+        .select_related("user", "custom_role")
+    )
     for membership in reviewers:
         perms = membership.effective_permissions
         if perms.get("approve_posts", False) and membership.user != actor:
@@ -94,31 +102,31 @@ def _notify_reviewers(workspace, actor, *, post, event_type, title, body):
 # ---------------------------------------------------------------------------
 
 
+@transaction.atomic
 def submit_for_review(target, user, workspace):
     """Submit a post (or single platform post) for internal review."""
     post, targets, is_bundled = _resolve_targets(
-        target, eligible_from_states={"draft", "changes_requested", "rejected"}
+        target, workspace, eligible_from_states={"draft", "changes_requested", "rejected"}
     )
 
     moved = []
-    with transaction.atomic():
-        for pp in targets:
-            if _transition_or_skip(pp, "pending_review"):
-                moved.append(pp)
-        if not moved:
-            return moved
+    for pp in targets:
+        if _transition_or_skip(pp, "pending_review"):
+            moved.append(pp)
+    if not moved:
+        return moved
 
-        if is_bundled:
-            _record_action(post, None, user, ApprovalAction.ActionType.SUBMITTED)
-        else:
-            for pp in moved:
-                _record_action(post, pp, user, ApprovalAction.ActionType.SUBMITTED)
+    if is_bundled:
+        _record_action(post, None, user, ApprovalAction.ActionType.SUBMITTED)
+    else:
+        for pp in moved:
+            _record_action(post, pp, user, ApprovalAction.ActionType.SUBMITTED)
 
-        ApprovalReminder.objects.update_or_create(
-            post=post,
-            stage="pending_review",
-            defaults={"reminder_count": 0, "last_reminder_at": None, "escalated": False},
-        )
+    ApprovalReminder.objects.update_or_create(
+        post=post,
+        stage="pending_review",
+        defaults={"reminder_count": 0, "last_reminder_at": None, "escalated": False},
+    )
 
     # Notify all reviewers (members with approve_posts permission)
     _notify_reviewers(
@@ -133,45 +141,54 @@ def submit_for_review(target, user, workspace):
     return post
 
 
-def approve_post(target, user, workspace, comment=""):
+@transaction.atomic
+def approve_post(target, user, workspace, comment="", *, stamp=None):
     """Approve a post or single platform post.
 
     If the workspace runs the two-stage internal+client flow and we're moving
     out of ``pending_review``, the target hops to ``approved`` and then to
     ``pending_client`` (the same behaviour as before, just per-target).
     """
-    post, targets, is_bundled = _resolve_targets(
-        target, eligible_from_states={"pending_review", "pending_client", "draft", "rejected", "changes_requested"}
-    )
+    stage = review_stage(user, workspace)
+    post, targets, is_bundled = _resolve_targets(target, workspace, eligible_from_states={stage})
+    if stamp and stamp != review_stamp(targets, stage):
+        raise ValueError("Content changed since you opened this review. Reload it before approving.")
 
     two_stage = workspace.approval_workflow_mode == "required_internal_and_client"
+    versions = {pp.pk: revision(pp) for pp in targets}
+    if stage == "pending_client" and any(
+        pp.reviewed_revision and pp.reviewed_revision != versions[pp.pk] for pp in targets
+    ):
+        invalidate_review(post)
+        return []
     moved = []
     advanced_to_client = False
-    with transaction.atomic():
-        for pp in targets:
-            from_pending_review = pp.status == "pending_review"
-            if not _transition_or_skip(pp, "approved"):
-                continue
-            moved.append(pp)
-            if two_stage and from_pending_review and _transition_or_skip(pp, "pending_client"):
-                advanced_to_client = True
+    for pp in targets:
+        from_pending_review = pp.status == "pending_review"
+        pp.reviewed_revision = versions[pp.pk]
+        pp.save(update_fields=["reviewed_revision"])
+        if not _transition_or_skip(pp, "approved"):
+            continue
+        moved.append(pp)
+        if two_stage and from_pending_review and _transition_or_skip(pp, "pending_client"):
+            advanced_to_client = True
 
-        if not moved:
-            return moved
+    if not moved:
+        return moved
 
-        if is_bundled:
-            _record_action(post, None, user, ApprovalAction.ActionType.APPROVED, comment)
-        else:
-            for pp in moved:
-                _record_action(post, pp, user, ApprovalAction.ActionType.APPROVED, comment)
+    if is_bundled:
+        _record_action(post, None, user, ApprovalAction.ActionType.APPROVED, comment)
+    else:
+        for pp in moved:
+            _record_action(post, pp, user, ApprovalAction.ActionType.APPROVED, comment)
 
-        if advanced_to_client:
-            ApprovalReminder.objects.update_or_create(
-                post=post,
-                stage="pending_client",
-                defaults={"reminder_count": 0, "last_reminder_at": None, "escalated": False},
-            )
-            _notify_clients(post, workspace)
+    if advanced_to_client:
+        ApprovalReminder.objects.update_or_create(
+            post=post,
+            stage="pending_client",
+            defaults={"reminder_count": 0, "last_reminder_at": None, "escalated": False},
+        )
+        _notify_clients(post, workspace)
 
     # Only tell the author "approved" when the post actually reached approved —
     # in two-stage mode an internal approval that advances to pending_client is
@@ -191,26 +208,28 @@ def approve_post(target, user, workspace, comment=""):
     return post
 
 
+@transaction.atomic
 def request_changes(target, user, workspace, comment):
     """Request changes on a post or single platform post. Comment is required."""
     if not comment.strip():
         raise ValueError("A comment is required when requesting changes.")
 
-    post, targets, is_bundled = _resolve_targets(target, eligible_from_states={"pending_review", "pending_client"})
+    post, targets, is_bundled = _resolve_targets(
+        target, workspace, eligible_from_states={review_stage(user, workspace)}
+    )
 
     moved = []
-    with transaction.atomic():
-        for pp in targets:
-            if _transition_or_skip(pp, "changes_requested"):
-                moved.append(pp)
-        if not moved:
-            return moved
+    for pp in targets:
+        if _transition_or_skip(pp, "changes_requested"):
+            moved.append(pp)
+    if not moved:
+        return moved
 
-        if is_bundled:
-            _record_action(post, None, user, ApprovalAction.ActionType.CHANGES_REQUESTED, comment)
-        else:
-            for pp in moved:
-                _record_action(post, pp, user, ApprovalAction.ActionType.CHANGES_REQUESTED, comment)
+    if is_bundled:
+        _record_action(post, None, user, ApprovalAction.ActionType.CHANGES_REQUESTED, comment)
+    else:
+        for pp in moved:
+            _record_action(post, pp, user, ApprovalAction.ActionType.CHANGES_REQUESTED, comment)
 
     if post.author and post.author != user:
         notify(
@@ -227,26 +246,28 @@ def request_changes(target, user, workspace, comment):
     return post
 
 
+@transaction.atomic
 def reject_post(target, user, workspace, comment):
     """Reject a post or single platform post. Comment is required."""
     if not comment.strip():
         raise ValueError("A comment is required when rejecting a post.")
 
-    post, targets, is_bundled = _resolve_targets(target, eligible_from_states={"pending_review", "pending_client"})
+    post, targets, is_bundled = _resolve_targets(
+        target, workspace, eligible_from_states={review_stage(user, workspace)}
+    )
 
     moved = []
-    with transaction.atomic():
-        for pp in targets:
-            if _transition_or_skip(pp, "rejected"):
-                moved.append(pp)
-        if not moved:
-            return moved
+    for pp in targets:
+        if _transition_or_skip(pp, "rejected"):
+            moved.append(pp)
+    if not moved:
+        return moved
 
-        if is_bundled:
-            _record_action(post, None, user, ApprovalAction.ActionType.REJECTED, comment)
-        else:
-            for pp in moved:
-                _record_action(post, pp, user, ApprovalAction.ActionType.REJECTED, comment)
+    if is_bundled:
+        _record_action(post, None, user, ApprovalAction.ActionType.REJECTED, comment)
+    else:
+        for pp in moved:
+            _record_action(post, pp, user, ApprovalAction.ActionType.REJECTED, comment)
 
     if post.author and post.author != user:
         notify(
@@ -263,6 +284,7 @@ def reject_post(target, user, workspace, comment):
     return post
 
 
+@transaction.atomic
 def request_hold(target, user, workspace, comment):
     """Client requests a hold on an already-approved post. Comment is required.
 
@@ -273,76 +295,77 @@ def request_hold(target, user, workspace, comment):
     if not comment.strip():
         raise ValueError("A comment is required when requesting a hold.")
 
-    post, targets, is_bundled = _resolve_targets(target, eligible_from_states={"approved"})
+    post, targets, is_bundled = _resolve_targets(target, workspace, eligible_from_states={"approved"})
 
     moved = []
-    with transaction.atomic():
-        for pp in targets:
-            if _transition_or_skip(pp, "on_hold"):
-                moved.append(pp)
-        if not moved:
-            return moved
+    for pp in targets:
+        if _transition_or_skip(pp, "on_hold"):
+            moved.append(pp)
+    if not moved:
+        return moved
 
-        if is_bundled:
-            _record_action(post, None, user, ApprovalAction.ActionType.HELD, comment)
-        else:
-            for pp in moved:
-                _record_action(post, pp, user, ApprovalAction.ActionType.HELD, comment)
+    if is_bundled:
+        _record_action(post, None, user, ApprovalAction.ActionType.HELD, comment)
+    else:
+        for pp in moved:
+            _record_action(post, pp, user, ApprovalAction.ActionType.HELD, comment)
 
     _notify_reviewers_of_hold(post, workspace, user, comment)
     return post
 
 
+@transaction.atomic
 def resume_hold(target, user, workspace):
     """Lift a client-requested hold — move an ``on_hold`` post back to ``approved``.
 
     Reviewer-side counterpart to :func:`request_hold`, so a held post is never a
     dead end for the team.
     """
-    post, targets, is_bundled = _resolve_targets(target, eligible_from_states={"on_hold"})
+    if review_stage(user, workspace) != "pending_review":
+        return []
+    post, targets, is_bundled = _resolve_targets(target, workspace, eligible_from_states={"on_hold"})
 
     moved = []
-    with transaction.atomic():
-        for pp in targets:
-            if _transition_or_skip(pp, "approved"):
-                moved.append(pp)
-        if not moved:
-            return moved
+    for pp in targets:
+        if _transition_or_skip(pp, "approved"):
+            moved.append(pp)
+    if not moved:
+        return moved
 
-        if is_bundled:
-            _record_action(post, None, user, ApprovalAction.ActionType.APPROVED, "Hold lifted.")
-        else:
-            for pp in moved:
-                _record_action(post, pp, user, ApprovalAction.ActionType.APPROVED, "Hold lifted.")
+    if is_bundled:
+        _record_action(post, None, user, ApprovalAction.ActionType.APPROVED, "Hold lifted.")
+    else:
+        for pp in moved:
+            _record_action(post, pp, user, ApprovalAction.ActionType.APPROVED, "Hold lifted.")
 
     return moved
 
 
+@transaction.atomic
 def resubmit_post(target, user, workspace):
     """Resubmit a post after changes/rejection — or re-review an edited approved post."""
     post, targets, is_bundled = _resolve_targets(
-        target, eligible_from_states={"changes_requested", "rejected", "approved"}
+        target, workspace, eligible_from_states={"changes_requested", "rejected", "approved"}
     )
 
     moved = []
-    with transaction.atomic():
-        for pp in targets:
-            if _transition_or_skip(pp, "pending_review"):
-                moved.append(pp)
-        if not moved:
-            return moved
+    for pp in targets:
+        if _transition_or_skip(pp, "pending_review"):
+            moved.append(pp)
+    if not moved:
+        return moved
 
-        if is_bundled:
-            _record_action(post, None, user, ApprovalAction.ActionType.RESUBMITTED)
-        else:
-            for pp in moved:
-                _record_action(post, pp, user, ApprovalAction.ActionType.RESUBMITTED)
+    if is_bundled:
+        _record_action(post, None, user, ApprovalAction.ActionType.RESUBMITTED)
+    else:
+        for pp in moved:
+            _record_action(post, pp, user, ApprovalAction.ActionType.RESUBMITTED)
 
-        ApprovalReminder.objects.update_or_create(
-            post=post,
-            stage="pending_review",
-            defaults={"reminder_count": 0, "last_reminder_at": None, "escalated": False},
-        )
+    ApprovalReminder.objects.update_or_create(
+        post=post,
+        stage="pending_review",
+        defaults={"reminder_count": 0, "last_reminder_at": None, "escalated": False},
+    )
 
     _notify_reviewers(
         workspace,
@@ -356,7 +379,7 @@ def resubmit_post(target, user, workspace):
     return post
 
 
-def bulk_approve(post_ids, user, workspace):
+def bulk_approve(post_ids, user, workspace, *, stamps=None):
     """Approve all eligible PlatformPosts under each post (bundled per post)."""
     results = []
     posts = Post.objects.filter(
@@ -367,7 +390,7 @@ def bulk_approve(post_ids, user, workspace):
 
     for post in posts:
         try:
-            moved = approve_post(post, user, workspace)
+            moved = approve_post(post, user, workspace, stamp=(stamps or {}).get(f"review_{post.pk}"))
             results.append((str(post.id), bool(moved), None))
         except ValueError as e:
             results.append((str(post.id), False, str(e)))
@@ -413,6 +436,7 @@ def _notify_clients(post, workspace):
     """Send CLIENT_APPROVAL_REQUESTED notification to all client members."""
     client_memberships = WorkspaceMembership.objects.filter(
         workspace=workspace,
+        user__is_active=True,
         workspace_role=WorkspaceMembership.WorkspaceRole.CLIENT,
     ).select_related("user")
 

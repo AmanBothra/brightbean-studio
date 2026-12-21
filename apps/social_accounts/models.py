@@ -78,6 +78,12 @@ class SocialAccount(models.Model):
     # still address the Instagram account itself.
     webhook_target_id = models.CharField(max_length=255, blank=True, default="")
     messaging_access = models.BooleanField(null=True, blank=True, default=None)
+    # Instagram (Direct) supports both the original Instagram-user token and
+    # the newer Unified Login system-user grant. Keep the chosen mode per account.
+    instagram_login_mode = models.CharField(
+        max_length=10, default="legacy", choices=[("legacy", "Instagram Login"), ("unified", "Unified Login")]
+    )
+    instagram_business_id = models.CharField(max_length=255, blank=True, default="")
 
     # Whether the platform is currently pushing this account's activity to us.
     # Null means "not applicable" (the platform has no webhooks) or "not tried
@@ -183,15 +189,23 @@ class SocialAccount(models.Model):
         return f"{self.account_name} ({self.get_platform_display()})"
 
     def save(self, *args, **kwargs):
-        """Invalidate Instagram checks atomically when either credential changes."""
+        """Track credential changes and commit backfill requests with the account."""
         credential_fields = {"oauth_access_token", "oauth_facebook_user_access_token", "facebook_user_token_expires_at"}
         fields = kwargs.get("update_fields")
         self._analytics_credentials_changed = False
-        if self.platform != "instagram" or (fields is not None and not credential_fields.intersection(fields)):
+        if fields is not None and not credential_fields.intersection(fields):
             return super().save(*args, **kwargs)
         using = kwargs.get("using") or self._state.db or "default"
         with transaction.atomic(using=using):
-            previous = type(self).objects.using(using).select_for_update().filter(pk=self.pk).first()
+            prior = type(self).objects.using(using).select_for_update().filter(pk=self.pk)
+            if self.platform != "instagram":
+                # update_fields already identifies explicit reconnects. A
+                # full save needs a comparison against the persisted token.
+                if fields is None and not self._state.adding and "oauth_access_token" not in self.get_deferred_fields():
+                    old_token = prior.values_list("oauth_access_token", flat=True).first()
+                    self._analytics_credentials_changed = old_token != self.oauth_access_token
+                return super().save(*args, **kwargs)
+            previous = prior.first()
             changed = previous is not None and any(
                 getattr(previous, field) != getattr(self, field)
                 for field in credential_fields
@@ -489,7 +503,7 @@ class SocialAccount(models.Model):
         ``FacebookProvider.revoke_token``. Instagram Login is excluded: its
         token belongs to the one account, so disconnect does revoke it.
         """
-        return self.platform in {
+        return (self.platform == "instagram_login" and self.instagram_login_mode == "unified") or self.platform in {
             PlatformCredential.Platform.FACEBOOK,
             PlatformCredential.Platform.INSTAGRAM,
         }
@@ -505,6 +519,8 @@ class SocialAccount(models.Model):
         ``deleteSession`` wants the refresh JWT rather than the access JWT it
         gets — and the app password outlives any session regardless.
         """
+        if self.platform == "instagram_login" and self.instagram_login_mode == "unified":
+            return False
         return self.platform in {
             PlatformCredential.Platform.YOUTUBE,
             PlatformCredential.Platform.GOOGLE_BUSINESS,

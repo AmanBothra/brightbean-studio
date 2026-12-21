@@ -21,6 +21,7 @@ from .types import InboxMessage
 logger = logging.getLogger(__name__)
 
 META_DM_PLATFORMS = {"facebook", "instagram", "instagram_login"}
+INSTAGRAM_DM_PLATFORMS = {"instagram", "instagram_login"}
 
 
 def enabled(value) -> bool:
@@ -55,11 +56,11 @@ def normalize_attachments(value) -> list[dict]:
         kind = str(item.get("type") or mime_type.split("/")[0] or "file")
         payload = item.get("payload")
         payload = payload if isinstance(payload, dict) else {}
-        url = item.get("url") or payload.get("url")
+        url = item.get("url") or item.get("link") or item.get("file_url") or payload.get("url")
         for key in ("image_data", "video_data", "audio_data", "file_data"):
             if isinstance(item.get(key), dict):
                 kind = key.removesuffix("_data")
-                url = url or item[key].get("url") or item[key].get("preview_url")
+                url = url or item[key].get("url") or item[key].get("file_url") or item[key].get("preview_url")
         try:
             parsed = urlsplit(str(url or ""))
             safe = parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username and not parsed.password
@@ -71,11 +72,23 @@ def normalize_attachments(value) -> list[dict]:
 
 def dm_extra(message: dict, *, sender_id: str, conversation_id: str = "") -> dict:
     stamp = message_timestamp(message.get("created_time"))
+    attachments = normalize_attachments(message.get("attachments", []))
+    shares = message.get("shares") or {}
+    if isinstance(shares, dict):
+        for share in shares.get("data", []):
+            if isinstance(share, dict):
+                attachments.extend(normalize_attachments([{**share, "type": share.get("type") or "share"}]))
+    story = message.get("story")
+    if isinstance(story, dict) and story:
+        # Story mentions and replies wrap their link in a nested object.
+        story_details = story.get("mention") or story.get("reply_to") or story
+        if isinstance(story_details, dict):
+            attachments.extend(normalize_attachments([{**story_details, "type": "story"}]))
     return {
         "sender_id": sender_id,
         "conversation_id": conversation_id,
         "platform_timestamp": stamp.isoformat() if stamp else None,
-        "attachments": normalize_attachments(message.get("attachments", [])),
+        "attachments": attachments,
         "is_deleted": bool(message.get("is_deleted")),
         "is_unsupported": bool(message.get("is_unsupported")),
     }
@@ -168,6 +181,9 @@ def fetch_meta_page_messages(
     own_ids = {str(owner_id), str(page_id)}
     participants = dict(state.get("participants") or {})
     conversation_params = {"platform": platform, "fields": "id,updated_time,participants"}
+    message_fields = "id,message,from,to,created_time,attachments"
+    if platform == "instagram":
+        message_fields += ",shares{id,name,description,type,url,link},story,is_unsupported"
 
     def other_person(value):
         if isinstance(value, dict):
@@ -295,7 +311,7 @@ def fetch_meta_page_messages(
         try:
             data = page(
                 f"{base_url}/{convo_id}/messages",
-                {"fields": "id,message,from,to,created_time,attachments", "limit": 20},
+                {"fields": message_fields, "limit": 20},
                 message_after,
             )
         except (httpx.TimeoutException, RateLimitError) as exc:
@@ -331,6 +347,12 @@ def fetch_meta_page_messages(
             peer_id = str(peer.get("id") or "")
             if not peer_id:
                 continue
+            if platform == "instagram":
+                # A message can contain just an ID, while the conversation's
+                # participants include the customer's username.
+                participant = participants.get(convo_id) or {}
+                if str(participant.get("id")) == peer_id:
+                    peer = {**participant, **{key: value for key, value in peer.items() if value}}
             # The sync engine's high-water mark includes comments. A newer
             # comment must never hide an older DM after a failed DM poll.
             if not msg.get("id") or stamp is None:
@@ -345,6 +367,7 @@ def fetch_meta_page_messages(
                     message_type="dm",
                     extra={
                         **dm_extra(msg, sender_id=peer_id, conversation_id=str(convo_id)),
+                        **({"sender_username": peer["username"]} if peer.get("username") else {}),
                         **({"direction": "outbound", "recipient_id": peer_id} if outgoing else {}),
                     },
                 )
@@ -375,21 +398,21 @@ def fetch_meta_page_messages(
 def merge_page_message_subscription(
     request, *, base_url, page_id, access_token, app_id, required_fields=("messages",)
 ) -> bool:
-    """Add messages while preserving this app's existing Page fields."""
+    """Add fields while preserving this app's existing Meta subscription."""
     if not app_id:
         raise MessagingError("Configure the Meta App ID before enabling DM notifications.")
     url = f"{base_url}/{page_id}/subscribed_apps"
     data = request("GET", url, access_token=access_token).json()
     fields = set(required_fields)
     for app in data.get("data", []):
-        if str(app.get("id")) == str(app_id):
+        if str(app.get("id") or app.get("app_id")) == str(app_id):
             fields.update(app.get("subscribed_fields") or [])
     resp = request("POST", url, access_token=access_token, params={"subscribed_fields": ",".join(sorted(fields))})
     if not resp.json().get("success"):
         return False
     readback = request("GET", url, access_token=access_token).json()
     return any(
-        str(app.get("id")) == str(app_id) and fields.issubset(app.get("subscribed_fields") or [])
+        str(app.get("id") or app.get("app_id")) == str(app_id) and fields.issubset(app.get("subscribed_fields") or [])
         for app in readback.get("data", [])
     )
 

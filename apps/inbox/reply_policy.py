@@ -62,6 +62,8 @@ def reply_eligibility(message, *, origin=PROGRAMMATIC, actor=None, credentials=N
         "instagram": "instagram_manage_messages",
         "instagram_login": "instagram_business_manage_messages",
     }[account.platform]
+    if account.platform == "instagram_login" and account.instagram_login_mode == "unified":
+        scope = "instagram_manage_messages"
     if scope in account.missing_scopes:
         return blocked("Reconnect this account and grant its messaging permission.")
     if account.platform == "instagram" and not account.webhook_target_id:

@@ -215,9 +215,11 @@ def test_two_users_get_their_own_digest(user, django_user_model):
 
 
 @pytest.mark.django_db
-def test_an_unbatched_event_still_sends_immediately(user):
+def test_an_unbatched_event_sends_on_the_next_worker_pass(user, run_notification_jobs):
     """Only the events in BATCHED_EMAIL_EVENTS are held back."""
     notify(user, EventType.SOCIAL_ACCOUNT_DISCONNECTED, "TikTok disconnected")
+    assert mail.outbox == []
+    assert run_notification_jobs() == 1
     assert len(mail.outbox) == 1
 
 

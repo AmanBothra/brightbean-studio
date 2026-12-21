@@ -24,6 +24,7 @@ from apps.common.validators import is_safe_url as _is_safe_url
 from apps.credentials.models import PlatformCredential, derive_is_configured
 from apps.members.decorators import require_permission
 from providers.exceptions import QuotaExceededError
+from providers.instagram_unified import InstagramUnifiedProvider
 
 from .error_messages import quota_connect_error
 from .models import MastodonAppRegistration, PlatformVisibility, SocialAccount
@@ -40,6 +41,25 @@ logger = logging.getLogger(__name__)
 
 OAUTH_STATE_MAX_AGE = 600  # 10 minutes
 OAUTH_SESSION_KEY = "social_oauth"
+
+INSTAGRAM_PLATFORMS = ("instagram", "instagram_login")
+
+
+def _same_instagram_login(account, platform, mode="legacy"):
+    return account.platform == platform and (platform != "instagram_login" or account.instagram_login_mode == mode)
+
+
+class InstagramAccountAlreadyConnectedError(Exception):
+    def __init__(self, account):
+        self.account = account
+        method = (
+            "Facebook Login"
+            if account.platform == "instagram"
+            else ("Unified Login" if account.instagram_login_mode == "unified" else "Instagram Login")
+        )
+        super().__init__(
+            f"{account.account_name} is already connected through {method}. Use the existing Instagram channel."
+        )
 
 
 def _get_visible_platform_choices():
@@ -258,6 +278,10 @@ def connect_platform(request, workspace_id):
         "platform": platform,
         "code_verifier": code_verifier,
     }
+    if platform == "instagram_login":
+        request.session[OAUTH_SESSION_KEY]["instagram_login_mode"] = (
+            "unified" if isinstance(provider, InstagramUnifiedProvider) else "legacy"
+        )
 
     redirect_uri = _build_redirect_uri(request, platform)
     auth_url = provider.get_auth_url(redirect_uri, state, **pkce_kwargs(code_verifier))
@@ -336,16 +360,23 @@ def oauth_callback(request, platform):
         extra_creds: dict = {}
         if platform == PlatformCredential.Platform.MASTODON:
             extra_creds = _resolve_mastodon_extra_creds(session_data)
+        elif platform == "instagram_login" and session_data.get("instagram_login_mode"):
+            extra_creds["instagram_login_mode"] = session_data["instagram_login_mode"]
 
         provider = _get_provider_for_platform(platform, request.org.id, **extra_creds)
         redirect_uri = redirect_uri_from_request(request)
         tokens = provider.exchange_code(code, redirect_uri, **pkce_kwargs(session_data.get("code_verifier")))
 
         # Facebook/Instagram/LinkedIn Company: connect Pages, not personal profiles
-        if platform in (
-            PlatformCredential.Platform.FACEBOOK,
-            PlatformCredential.Platform.INSTAGRAM,
-            PlatformCredential.Platform.LINKEDIN_COMPANY,
+        unified = isinstance(provider, InstagramUnifiedProvider)
+        if (
+            platform
+            in (
+                PlatformCredential.Platform.FACEBOOK,
+                PlatformCredential.Platform.INSTAGRAM,
+                PlatformCredential.Platform.LINKEDIN_COMPANY,
+            )
+            or unified
         ) and hasattr(provider, "get_user_pages"):
             tokens, promoted = promote_meta_user_token(provider, platform, tokens)
             pages = provider.get_user_pages(tokens.access_token)
@@ -354,18 +385,26 @@ def oauth_callback(request, platform):
                 # workspace has connected, while the page list is bounded only
                 # by how many Pages the login administers — passing every page
                 # id back as an IN clause scales with the wrong number.
-                existing_ids = set(
-                    SocialAccount.objects.filter(
-                        workspace_id=workspace_id,
-                        platform=platform,
-                    ).values_list("account_platform_id", flat=True)
-                )
+                existing_accounts = SocialAccount.objects.filter(workspace_id=workspace_id)
+                if platform in INSTAGRAM_PLATFORMS:
+                    existing_accounts = existing_accounts.filter(platform__in=INSTAGRAM_PLATFORMS)
+                else:
+                    existing_accounts = existing_accounts.filter(platform=platform)
+                existing_by_id = {account.account_platform_id: account for account in existing_accounts}
                 for page in pages:
-                    page["already_connected"] = page["id"] in existing_ids
+                    existing = existing_by_id.get(page["id"])
+                    page["already_connected"] = existing is not None
+                    if (
+                        existing
+                        and platform in INSTAGRAM_PLATFORMS
+                        and not _same_instagram_login(existing, platform, "unified" if unified else "legacy")
+                    ):
+                        page["other_login_connected"] = True
                 # Store in session for account selection
                 request.session["oauth_page_select"] = {
                     "workspace_id": workspace_id,
                     "platform": platform,
+                    "instagram_login_mode": "unified" if unified else "legacy",
                     "user_tokens": {
                         "access_token": tokens.access_token,
                         "refresh_token": tokens.refresh_token,
@@ -384,7 +423,11 @@ def oauth_callback(request, platform):
                 }
                 return redirect("social_accounts:select_account")
             else:
-                if platform == PlatformCredential.Platform.LINKEDIN_COMPANY:
+                if unified:
+                    warning = (
+                        "No Instagram accounts were shared. Select an Instagram professional account and try again."
+                    )
+                elif platform == PlatformCredential.Platform.LINKEDIN_COMPANY:
                     warning = (
                         "No LinkedIn Company Pages were found for your account. "
                         "Only Company Pages you administer can be connected — "
@@ -427,6 +470,9 @@ def oauth_callback(request, platform):
         )
         messages.success(request, f"Connected {profile.name} successfully.")
 
+    except InstagramAccountAlreadyConnectedError as exc:
+        messages.info(request, str(exc))
+        return redirect("social_accounts:list", workspace_id=workspace_id)
     except signing.BadSignature, PermissionDenied:
         raise
     except QuotaExceededError as exc:
@@ -467,7 +513,10 @@ def select_account(request):
         # resolves a missing key to string_if_invalid, so `can_publish is False`
         # in markup is a different predicate from the Python one and would drift
         # from it. The template gets a plain bool it can trust.
-        rows = [{**page, "can_publish": page_is_publishable(page)} for page in page_data["pages"]]
+        rows = [
+            {**page, "can_publish": page_is_publishable(page) and not page.get("other_login_connected")}
+            for page in page_data["pages"]
+        ]
         return render(
             request,
             "social_accounts/account_select.html",
@@ -495,6 +544,12 @@ def select_account(request):
 
     for page in page_data["pages"]:
         if page["id"] in selected_ids:
+            if page.get("other_login_connected"):
+                messages.info(
+                    request,
+                    f"{page['name']} is already connected to this workspace through another Instagram login method.",
+                )
+                continue
             if not page_is_publishable(page):
                 # Meta reported the Page's task list and it lacks CREATE_CONTENT.
                 # The template already disables these rows; this guard is what
@@ -520,22 +575,28 @@ def select_account(request):
                 avatar_url=page.get("picture", ""),
                 follower_count=page.get("followers_count", 0),
             )
-            _create_or_update_account(
-                workspace_id=workspace_id,
-                platform=platform,
-                profile=profile,
-                access_token=access_token,
-                refresh_token=user_tokens.get("refresh_token"),
-                expires_in=user_tokens.get("expires_in"),
-                facebook_user_access_token=user_tokens.get("access_token", "") if platform == "instagram" else None,
-                facebook_user_token_expires_at=user_tokens.get("user_expires_at"),
-                # Instagram-via-Facebook receives its webhooks through the
-                # linked Page, so remember which Page to subscribe.
-                webhook_target_id=page.get("page_id", ""),
-                messaging_access=False
-                if platform == "instagram" and not page.get("access_token")
-                else page.get("can_message"),
-            )
+            try:
+                _create_or_update_account(
+                    workspace_id=workspace_id,
+                    platform=platform,
+                    profile=profile,
+                    access_token=access_token,
+                    refresh_token=user_tokens.get("refresh_token"),
+                    expires_in=user_tokens.get("expires_in"),
+                    facebook_user_access_token=user_tokens.get("access_token", "") if platform == "instagram" else None,
+                    facebook_user_token_expires_at=user_tokens.get("user_expires_at"),
+                    # Instagram-via-Facebook receives its webhooks through the
+                    # linked Page, so remember which Page to subscribe.
+                    webhook_target_id=page.get("page_id", ""),
+                    messaging_access=False
+                    if platform == "instagram" and not page.get("access_token")
+                    else page.get("can_message"),
+                    instagram_login_mode=page_data.get("instagram_login_mode", "legacy"),
+                    instagram_business_id=page.get("instagram_business_id", ""),
+                )
+            except InstagramAccountAlreadyConnectedError as exc:
+                messages.info(request, str(exc))
+                continue
             connected.append(page["name"])
 
     request.session.pop("oauth_page_select", None)
@@ -767,7 +828,11 @@ def reconnect(request, workspace_id, account_id):
         return redirect("social_accounts:connect_devto", workspace_id=workspace_id)
 
     # Standard OAuth reconnect
-    provider = _get_provider_for_platform(platform, request.org.id)
+    provider = _get_provider_for_platform(
+        platform,
+        request.org.id,
+        **({"instagram_login_mode": account.instagram_login_mode} if platform == "instagram_login" else {}),
+    )
     apply_analytics_scope_flag(provider, platform)
     nonce = secrets.token_urlsafe(32)
     state = _sign_state(workspace_id, platform, request.user.id, nonce)
@@ -779,6 +844,8 @@ def reconnect(request, workspace_id, account_id):
         "platform": platform,
         "code_verifier": code_verifier,
     }
+    if platform == "instagram_login":
+        request.session[OAUTH_SESSION_KEY]["instagram_login_mode"] = account.instagram_login_mode
 
     redirect_uri = _build_redirect_uri(request, platform)
     auth_url = provider.get_auth_url(redirect_uri, state, **pkce_kwargs(code_verifier))
@@ -1010,8 +1077,27 @@ def _create_or_update_account(
     facebook_user_token_expires_at=None,
     messaging_access=None,
     authorizing_user=None,
+    instagram_login_mode="legacy",
+    instagram_business_id="",
 ):
     """Create or update a SocialAccount from OAuth results."""
+    if platform in INSTAGRAM_PLATFORMS:
+        from apps.workspaces.models import Workspace
+
+        # Serialize connections to a workspace so simultaneous OAuth callbacks
+        # cannot create separate records for the same Instagram identity.
+        Workspace.objects.select_for_update().only("id").get(pk=workspace_id)
+        existing = (
+            SocialAccount.objects.filter(
+                workspace_id=workspace_id,
+                platform__in=INSTAGRAM_PLATFORMS,
+                account_platform_id=profile.platform_id,
+            )
+            .order_by("created_at", "pk")
+            .first()
+        )
+        if existing and not _same_instagram_login(existing, platform, instagram_login_mode):
+            raise InstagramAccountAlreadyConnectedError(existing)
     token_expires_at = None
     if expires_in:
         token_expires_at = timezone.now() + timedelta(seconds=expires_in)
@@ -1039,7 +1125,6 @@ def _create_or_update_account(
             "facebook_user_token_expires_at": facebook_user_token_expires_at,
             "analytics_status": SocialAccount.AnalyticsStatus.CHECKING,
         }
-
     account, created = SocialAccount.objects.update_or_create(
         workspace_id=workspace_id,
         platform=platform,
@@ -1056,6 +1141,8 @@ def _create_or_update_account(
             "instance_url": instance_url,
             "webhook_target_id": webhook_target_id or "",
             "messaging_access": messaging_access,
+            "instagram_login_mode": instagram_login_mode,
+            "instagram_business_id": instagram_business_id,
             "connection_status": SocialAccount.ConnectionStatus.CONNECTED,
             "last_error": "",
             # Fresh OAuth grant invalidates any prior analytics-scope failure.
