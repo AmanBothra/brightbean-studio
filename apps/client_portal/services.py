@@ -185,6 +185,9 @@ def create_portal_session(request, user, workspace):
     Logs in the user and sets portal-specific session variables.
     """
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    # Logging in again as the same user can retain an old workspace's picker.
+    request.session.pop("social_oauth", None)
+    request.session.pop("oauth_page_select", None)
     request.session["is_portal_session"] = True
     request.session["portal_workspace_id"] = str(workspace.id)
     # 30-day session

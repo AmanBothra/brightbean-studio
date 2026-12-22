@@ -39,7 +39,15 @@ def test_unified_token_lists_only_assigned_accounts_and_resumes_pagination():
             response({"client_business_id": "business"}),
             response(
                 {
-                    "data": [{"id": "ig-1", "username": "one"}],
+                    "data": [
+                        {
+                            "id": "ig-1",
+                            "username": "one",
+                            "name": "One Studio",
+                            "profile_picture_url": "https://cdn.example/one.jpg",
+                            "followers_count": 42,
+                        }
+                    ],
                     "paging": {"next": "ignored", "cursors": {"after": "next"}},
                 }
             ),
@@ -50,9 +58,17 @@ def test_unified_token_lists_only_assigned_accounts_and_resumes_pagination():
     accounts = provider.get_user_pages(tokens.access_token)
     assert tokens.refresh_token is None
     assert [a["id"] for a in accounts] == ["ig-1", "ig-2"]
+    assert accounts[0]["name"] == "One Studio"
+    assert accounts[0]["picture"] == "https://cdn.example/one.jpg"
+    assert accounts[0]["followers_count"] == 42
+    assert accounts[1]["name"] == "two" and accounts[1]["picture"] == ""
     assert all(a["instagram_business_id"] == "business" and a["access_token"] == "integration-token" for a in accounts)
     assert provider._request.call_args_list[0].args == ("GET", "https://graph.facebook.com/v27.0/oauth/access_token")
     assert provider._request.call_args_list[3].args[1].endswith("/me/assigned_instagram_accounts")
+    assert (
+        provider._request.call_args_list[2].kwargs["params"]["fields"]
+        == "id,username,name,profile_picture_url,followers_count"
+    )
     assert provider._request.call_args_list[3].kwargs["params"]["after"] == "next"
 
 

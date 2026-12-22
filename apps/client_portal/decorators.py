@@ -35,6 +35,12 @@ def portal_auth_required(view_func):
         request.portal_workspace = membership.workspace
         request.portal_membership = membership
 
+        # Portal-only capabilities never grant access to the staff endpoints.
+        # Custom roles continue to respect their explicit permission switches.
+        permissions = membership.effective_permissions
+        request.portal_can_upload = not membership.custom_role_id or permissions.get("upload_media", False)
+        request.portal_can_connect = not membership.custom_role_id or permissions.get("manage_social_accounts", False)
+        request.portal_can_analyze = permissions.get("view_analytics", False)
         return view_func(request, *args, **kwargs)
 
     return _wrapped

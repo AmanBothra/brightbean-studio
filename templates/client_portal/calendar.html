@@ -1,0 +1,36 @@
+{% extends "client_portal/portal_base.html" %}
+{% load tz %}
+{% block title %}Calendar · {{ workspace.name }}{% endblock %}
+{% block content %}
+<div class="portal-row mb-5">
+    <div><h1 class="portal-heading">{{ month|date:"F Y" }}</h1>
+    <p class="portal-note">Content calendar · {{ zone }} · Select a post to discuss it.</p></div>
+    <nav class="portal-row" aria-label="Month">
+        <a class="portal-link" href="?month={{ previous|date:'Y-m' }}">← {{ previous|date:"M" }}</a>
+        <a class="portal-button" href="?">Today</a>
+        <a class="portal-link" href="?month={{ following|date:'Y-m' }}">{{ following|date:"M" }} →</a>
+    </nav>
+</div>
+{% timezone zone %}
+<div class="portal-month">
+    {% for week in weeks %}
+        {% if forloop.first %}{% for day, items in week %}<div class="portal-weekday">{{ day|date:"D" }}</div>{% endfor %}{% endif %}
+        {% for day, items in week %}
+        <div class="portal-day {% if not items %}portal-empty{% endif %}" {% if day == today %}aria-current="date"{% endif %}>
+            {% if day.month == month.month %}
+            <strong>{{ day|date:"j" }} <span class="sm:hidden">{{ day|date:"D" }}</span></strong>
+            {% for channel in items %}
+            <a class="portal-event" href="{% url 'client_portal:discussion' channel.post_id %}">
+                <strong>{{ channel.slot|date:"g:i A" }}</strong> · {{ channel.social_account.get_platform_display }}
+                <span class="block my-1">{{ channel.effective_caption|default:channel.social_account.account_name|truncatechars:58 }}</span>
+                <span class="portal-note">{{ channel.get_status_display }}</span>
+            </a>
+            {% endfor %}
+            {% endif %}
+        </div>
+        {% endfor %}
+    {% endfor %}
+</div>
+{% endtimezone %}
+{% if not entries %}<p class="portal-panel mt-4">No dated posts this month. Undated reviews are in <a class="portal-link" href="{% url 'client_portal:approval_queue' %}">Approvals</a>.</p>{% endif %}
+{% endblock %}

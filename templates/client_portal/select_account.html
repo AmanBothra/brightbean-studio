@@ -1,0 +1,15 @@
+{% extends "client_portal/portal_base.html" %}
+{% block title %}Choose accounts · {{ workspace.name }}{% endblock %}
+{% block content %}
+<h1 class="portal-heading">Choose accounts</h1>
+<p class="portal-note">Only accounts you select will be connected to {{ workspace.name }}.</p>
+<form method="post" class="portal-panel my-4 space-y-3">
+    {% csrf_token %}
+    {% for page in pages %}
+    <label class="block"><input type="checkbox" name="selected_pages" value="{{ page.id }}" {% if not page.can_publish %}disabled{% endif %}> {{ page.name }}
+        {% if not page.can_publish %}<span class="portal-note">Unavailable for publishing</span>{% endif %}
+    </label>
+    {% endfor %}
+    <div class="portal-row"><button class="portal-button">Connect selected</button><a href="{% url 'client_portal:connections' %}" class="portal-link">Cancel</a></div>
+</form>
+{% endblock %}

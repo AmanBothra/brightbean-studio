@@ -131,18 +131,19 @@ def delete_comment(comment_id, user, workspace, *, post):
     return comment
 
 
-def get_comments_for_post(post, user):
+def get_comments_for_post(post, user, *, external_only=False):
     """Get comments for a post, filtered by user's visibility access.
 
     Clients only see external comments. Team members see all.
     """
-    workspace = post.workspace
-    membership = WorkspaceMembership.objects.filter(
-        user=user,
-        workspace=workspace,
-    ).first()
-
-    is_client = bool(membership and membership.workspace_role == WorkspaceMembership.WorkspaceRole.CLIENT)
+    # A client portal request must keep the external-only boundary even
+    # when its membership is removed or changes while rendering.
+    is_client = (
+        external_only
+        or WorkspaceMembership.objects.filter(
+            user=user, workspace=post.workspace, workspace_role=WorkspaceMembership.WorkspaceRole.CLIENT
+        ).exists()
+    )
 
     active_replies = PostComment.objects.filter(
         deleted_at__isnull=True,

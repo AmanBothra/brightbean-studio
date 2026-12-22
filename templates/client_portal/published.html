@@ -35,6 +35,7 @@
                     <p class="text-[0.8125rem] leading-relaxed line-clamp-2" style="color: var(--text-primary);">
                         {{ post.caption_snippet }}
                     </p>
+                    <a class="portal-link" href="{% url 'client_portal:discussion' post.id %}">Discuss post</a>
                 </div>
             </div>
         </div>

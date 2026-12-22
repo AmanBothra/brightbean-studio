@@ -41,7 +41,7 @@ A free hosted version is available at [brightbean.xyz/studio](https://brightbean
 | **Unified social inbox** | Comments, mentions, DMs, and reviews from every connected platform in one place, with sentiment analysis, assignments, threaded replies, and historical backfill. |
 | **Analytics** | Per-post and channel-level performance from every connected platform's native API, with KPI cards, 7/30/90-day trend charts, and a sortable all-posts table for views, engagement, follower growth, reach, and watch time. |
 | **Media library** | Org- and workspace-scoped libraries with nested folders, auto-generated platform-optimized variants, alt text, and built-in Unsplash stock-photo search in the composer. |
-| **Client portal** | Passwordless 30-day magic-link access so clients can approve or reject posts without creating an account. |
+| **Client portal** | Workspace-specific access to approvals, discussions, calendar, channel analytics, uploads and social connections. |
 | **Notifications** | In-app, email, and webhook delivery with per-user preferences for every event type. |
 | **Security & ops** | Encrypted token & credential storage, Google SSO, Sentry support, and a 14-day org-deletion grace period for non-YouTube data. YouTube connections and copied API data are removed immediately when deletion is requested. 2FA (TOTP) is on the roadmap. |
 | **White-label friendly** | Per-workspace branding (logo, colors) and workspace defaults for hashtags, first comments, and posting templates. |
@@ -180,6 +180,25 @@ awaiting scheduling. Editing reviewed copy, settings or media requires another r
 
 Archiving prevents new writes and disables API access. Already scheduled work
 keeps its existing delivery dates. Unschedule posts before archiving if delivery should stop.
+
+### Client Portal
+
+Send a client a single-use login link from workspace client settings. Each portal
+session is bound to one active workspace. Clients can discuss visible posts
+without recording an approval decision. The monthly calendar uses workspace
+time and includes dated items awaiting client review, approved, held, scheduled
+or published. Internal drafts and internal comment threads stay private.
+
+Analytics refreshes every minute from the latest synced channel data. Provider
+sync frequency and reporting delays still apply. Clients can send up to ten
+supported images, videos or PDFs at once to the workspace library. Their Assets
+page lists only files they submitted from the portal.
+
+Connections uses the existing social provider callback URLs. Clients can
+authorize a new channel or reauthorize an existing one. Only channels they
+added themselves with no posts can be disconnected here. Other disconnections
+go through the team. Custom client roles need the corresponding view_analytics,
+upload_media and manage_social_accounts permissions for these pages.
 
 ### Schedule a recurring post
 

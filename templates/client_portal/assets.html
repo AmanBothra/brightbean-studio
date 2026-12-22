@@ -1,0 +1,24 @@
+{% extends "client_portal/portal_base.html" %}
+{% block title %}Assets · {{ workspace.name }}{% endblock %}
+{% block content %}
+<h1 class="portal-heading">Share assets</h1>
+<p class="portal-note">Send media, logos and brand files to the team’s media library. Only your own portal uploads appear here.</p>
+<form class="portal-panel portal-row my-5" method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    <label>Category<select name="category" class="portal-control">{% for key, label in categories.items %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+    <label>Up to 10 images, videos or PDFs<input class="portal-control" type="file" multiple required name="files"></label>
+    <button class="portal-button self-end">Upload files</button>
+</form>
+<h2 class="font-semibold mb-3">Your uploads</h2>
+<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    {% for asset in files %}
+    <article class="portal-panel">
+        {% if asset.thumbnail %}<img class="h-32 w-full object-contain mb-3" src="{{ asset.thumbnail.url }}" alt="" loading="lazy">{% endif %}
+        <p class="portal-note">{% if asset.source == 'portal_brand' %}Brand asset{% else %}Media{% endif %} · {{ asset.created_at|date:"M j, Y" }}</p>
+        {% if asset.file and asset.processing_status == 'completed' %}<a class="portal-link" href="{{ asset.file.url }}" target="_blank" rel="noopener">{{ asset.filename }}</a>{% else %}<span>{{ asset.filename }}</span>{% endif %}
+        <p class="portal-note">{{ asset.human_file_size }} · {{ asset.get_processing_status_display }}</p>
+    </article>
+    {% empty %}<p class="portal-note">You haven’t uploaded any files yet.</p>{% endfor %}
+</div>
+<div class="portal-row mt-4">{% if files.has_previous %}<a class="portal-link" href="?page={{ files.previous_page_number }}">Previous</a>{% endif %}{% if files.has_next %}<a class="portal-link" href="?page={{ files.next_page_number }}">Next</a>{% endif %}</div>
+{% endblock %}

@@ -83,7 +83,7 @@ class InstagramUnifiedProvider(InstagramProvider):
         after = None
         seen = set()
         while True:
-            params = {"fields": "id,username", "limit": 100}
+            params = {"fields": "id,username,name,profile_picture_url,followers_count", "limit": 100}
             if after:
                 params["after"] = after
             data = self._request(
@@ -95,8 +95,10 @@ class InstagramUnifiedProvider(InstagramProvider):
                     username = account.get("username") or ""
                     accounts[account_id] = {
                         "id": account_id,
-                        "name": username or account_id,
+                        "name": account.get("name") or username or account_id,
                         "handle": username,
+                        "picture": account.get("profile_picture_url") or "",
+                        "followers_count": account.get("followers_count") or 0,
                         "access_token": access_token,
                         "instagram_business_id": business_id,
                     }

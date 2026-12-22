@@ -1,0 +1,42 @@
+{% extends "client_portal/portal_base.html" %}
+{% block title %}Connections · {{ workspace.name }}{% endblock %}
+{% block content %}
+<h1 class="portal-heading">Social connections</h1>
+<p class="portal-note">Authorize channels for {{ workspace.name }}. The team can use connected accounts to publish and sync content.</p>
+<section class="space-y-3 my-5">
+    {% for account in accounts %}
+    <article class="portal-panel portal-row">
+        <div><strong>{{ account.account_name }}</strong>
+            <p class="portal-note">{{ account.get_platform_display }} · {{ account.get_connection_status_display }}</p>
+        </div>
+        {% if account.portal_connected_by_id == user.pk %}
+        <details><summary class="portal-link">Disconnect</summary>
+        <form method="post" action="{% url 'client_portal:disconnect' account.pk %}">
+            {% csrf_token %}
+            <p class="portal-note my-2">This removes the connection and its linked data for everyone in this workspace. Channels with posts require team assistance.</p>
+            <button class="portal-button" name="confirm" value="yes">Confirm disconnect</button>
+        </form></details>
+        {% else %}<span class="portal-note">Managed by the team</span>{% endif %}
+    </article>
+    {% empty %}<p class="portal-panel">No accounts connected yet.</p>{% endfor %}
+</section>
+<h2 class="font-semibold">Connect or reconnect</h2>
+<p class="portal-note mb-4">Choose a platform. To renew access, authorize the same account again.</p>
+<div class="grid gap-3 sm:grid-cols-2">
+    {% for slug,label in choices.items %}
+    <form method="post" class="portal-panel space-y-3">
+        {% csrf_token %}<input type="hidden" name="platform" value="{{ slug }}">
+        <strong>{{ label }}</strong>
+        {% if slug == "bluesky" %}
+            <label class="block">Handle<input class="portal-control" required name="handle"></label>
+            <label class="block">App password<input class="portal-control" type="password" name="app_password" autocomplete="off" required></label>
+        {% elif slug == "mastodon" %}
+            <label class="block">Instance URL<input class="portal-control" name="instance_url" type="url" placeholder="https://mastodon.social" required></label>
+        {% elif slug == "devto" %}
+            <label class="block">Personal API key<input class="portal-control" name="api_key" type="password" autocomplete="off" required></label>
+        {% endif %}
+        <div><button class="portal-button">Connect {{ label }}</button></div>
+    </form>
+    {% empty %}<p class="portal-note">Ask the team to enable a platform.</p>{% endfor %}
+</div>
+{% endblock %}

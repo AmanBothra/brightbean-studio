@@ -446,23 +446,47 @@ class TestOAuthCallbackView:
             "instagram_login": {"unified_config_id": "config", "unified_app_id": "app", "unified_app_secret": "secret"}
         }
     )
-    def test_unified_login_selects_and_persists_the_granted_instagram_account(self, authenticated_client, workspace):
+    @pytest.mark.parametrize("reconnecting", [False, True])
+    def test_unified_login_selects_and_persists_the_granted_instagram_account(
+        self, authenticated_client, workspace, reconnecting
+    ):
         provider = InstagramUnifiedProvider(
             {"unified_config_id": "config", "unified_app_id": "app", "unified_app_secret": "secret"}
         )
         provider.exchange_code = MagicMock(return_value=OAuthTokens(access_token="integration-token"))
-        provider.get_user_pages = MagicMock(
-            return_value=[
-                {
-                    "id": "ig-1",
-                    "name": "Client",
-                    "handle": "client",
-                    "access_token": "integration-token",
-                    "instagram_business_id": "business",
-                }
+        provider._request = MagicMock(
+            side_effect=[
+                httpx.Response(200, json={"client_business_id": "business"}),
+                httpx.Response(
+                    200,
+                    json={
+                        "data": [
+                            {
+                                "id": "ig-1",
+                                "username": "client",
+                                "name": "Client Studio",
+                                "profile_picture_url": "https://cdn.example/client.jpg",
+                                "followers_count": 42,
+                            }
+                        ]
+                    },
+                ),
             ]
         )
-        connect = reverse("social_accounts:connect", kwargs={"workspace_id": workspace.id})
+        if reconnecting:
+            original = SocialAccount.objects.create(
+                workspace=workspace,
+                platform="instagram_login",
+                instagram_login_mode="unified",
+                account_platform_id="ig-1",
+                account_name="client",
+                oauth_access_token="old-token",
+            )
+            connect = reverse(
+                "social_accounts:reconnect", kwargs={"workspace_id": workspace.id, "account_id": original.id}
+            )
+        else:
+            connect = reverse("social_accounts:connect", kwargs={"workspace_id": workspace.id})
         response = authenticated_client.post(connect, {"platform": "instagram_login"})
         state = parse_qs(urlparse(response.url).query)["state"][0]
         callback = reverse("social_accounts:oauth_callback", kwargs={"platform": "instagram_login"})
@@ -476,6 +500,10 @@ class TestOAuthCallbackView:
         assert account.instagram_login_mode == "unified"
         assert account.instagram_business_id == "business"
         assert account.oauth_access_token == "integration-token"
+        assert account.account_name == "Client Studio" and account.account_handle == "client"
+        assert account.avatar_url == "https://cdn.example/client.jpg" and account.follower_count == 42
+        if reconnecting:
+            assert account.pk == original.pk
 
     def test_error_parameter_shows_message(self, authenticated_client):
         url = reverse("social_accounts:oauth_callback", kwargs={"platform": "facebook"})

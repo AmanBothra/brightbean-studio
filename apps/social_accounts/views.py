@@ -262,7 +262,11 @@ def connect_platform(request, workspace_id):
     if platform == PlatformCredential.Platform.DEVTO:
         return redirect("social_accounts:connect_devto", workspace_id=workspace_id)
 
-    # Standard OAuth flow
+    return start_oauth(request, workspace_id, platform)
+
+
+def start_oauth(request, workspace_id, platform):
+    """Start a configured, authorized platform flow for either surface."""
     provider = _get_provider_for_platform(platform, request.org.id)
     apply_analytics_scope_flag(provider, platform)
     nonce = secrets.token_urlsafe(32)
@@ -303,6 +307,21 @@ def oauth_callback(request, platform):
     ``social1`` for TikTok). Normalise it before any platform-keyed lookup
     or comparison against the signed state.
     """
+    if request.session.get("is_portal_session"):
+        from apps.client_portal.connections import portal_callback
+
+        return portal_callback(request, platform)
+    return finish_oauth(request, platform)
+
+
+def finish_oauth(request, platform):
+    portal = getattr(request, "portal_workspace", None)
+
+    def back(view, **kwargs):
+        if portal:
+            return redirect("client_portal:connections")
+        return redirect(view, **kwargs)
+
     platform = from_url_slug(platform)
     error = request.GET.get("error")
     if error:
@@ -311,33 +330,33 @@ def oauth_callback(request, platform):
         session_data = request.session.pop(OAUTH_SESSION_KEY, {})
         workspace_id = session_data.get("workspace_id")
         if workspace_id:
-            return redirect("calendar:calendar", workspace_id=workspace_id)
-        return redirect("dashboard")
+            return back("calendar:calendar", workspace_id=workspace_id)
+        return back("dashboard")
 
     code = request.GET.get("code")
     state_str = request.GET.get("state")
 
     if not code or not state_str:
         messages.error(request, "Missing authorization code or state parameter.")
-        return redirect("dashboard")
+        return back("dashboard")
 
     # Validate state
     try:
         state_data = _unsign_state(state_str)
     except signing.BadSignature:
         messages.error(request, "Invalid or expired OAuth state. Please try again.")
-        return redirect("dashboard")
+        return back("dashboard")
 
     # Validate nonce from session
     session_data = request.session.pop(OAUTH_SESSION_KEY, {})
     if not session_data or session_data.get("nonce") != state_data.get("nonce"):
         messages.error(request, "OAuth session mismatch. Please try again.")
-        return redirect("dashboard")
+        return back("dashboard")
 
     # Validate platform matches
     if state_data.get("platform") != platform:
         messages.error(request, "Platform mismatch in OAuth callback.")
-        return redirect("dashboard")
+        return back("dashboard")
 
     # Validate user
     if str(request.user.id) != state_data.get("user_id"):
@@ -348,12 +367,18 @@ def oauth_callback(request, platform):
     # Re-check workspace membership - user may have lost access during OAuth
     from apps.members.models import WorkspaceMembership
 
-    ws_membership = WorkspaceMembership.objects.filter(user=request.user, workspace_id=workspace_id).first()
-    if not ws_membership:
-        raise PermissionDenied("You no longer have access to this workspace.")
-    perms = ws_membership.effective_permissions
-    if not perms.get("manage_social_accounts", False):
-        raise PermissionDenied("You no longer have permission to manage social accounts.")
+    if bool(session_data.get("portal")) != bool(portal):
+        raise PermissionDenied
+    if portal:
+        if str(portal.pk) != workspace_id:
+            raise PermissionDenied
+    else:
+        ws_membership = WorkspaceMembership.objects.filter(user=request.user, workspace_id=workspace_id).first()
+        if not ws_membership:
+            raise PermissionDenied("You no longer have access to this workspace.")
+        perms = ws_membership.effective_permissions
+        if not perms.get("manage_social_accounts", False):
+            raise PermissionDenied("You no longer have permission to manage social accounts.")
 
     try:
         # For Mastodon, we need instance-specific credentials from session + registration
@@ -402,6 +427,9 @@ def oauth_callback(request, platform):
                         page["other_login_connected"] = True
                 # Store in session for account selection
                 request.session["oauth_page_select"] = {
+                    "portal": bool(portal),
+                    "expires_at": timezone.now().timestamp() + OAUTH_STATE_MAX_AGE,
+                    "user_id": str(request.user.pk),
                     "workspace_id": workspace_id,
                     "platform": platform,
                     "instagram_login_mode": "unified" if unified else "legacy",
@@ -421,7 +449,7 @@ def oauth_callback(request, platform):
                     },
                     "pages": pages,
                 }
-                return redirect("social_accounts:select_account")
+                return redirect("client_portal:select_account" if portal else "social_accounts:select_account")
             else:
                 if unified:
                     warning = (
@@ -454,7 +482,7 @@ def oauth_callback(request, platform):
                             "Business Integrations, then reconnect."
                         )
                 messages.warning(request, warning)
-                return redirect("social_accounts:list", workspace_id=workspace_id)
+                return back("social_accounts:list", workspace_id=workspace_id)
 
         # Standard single-account flow (non-Facebook/Instagram platforms)
         profile = provider.get_profile(tokens.access_token)
@@ -463,6 +491,7 @@ def oauth_callback(request, platform):
             platform=platform,
             profile=profile,
             authorizing_user=request.user,
+            portal_user=request.user if portal else None,
             access_token=tokens.access_token,
             refresh_token=tokens.refresh_token,
             expires_in=tokens.expires_in,
@@ -472,7 +501,7 @@ def oauth_callback(request, platform):
 
     except InstagramAccountAlreadyConnectedError as exc:
         messages.info(request, str(exc))
-        return redirect("social_accounts:list", workspace_id=workspace_id)
+        return back("social_accounts:list", workspace_id=workspace_id)
     except signing.BadSignature, PermissionDenied:
         raise
     except QuotaExceededError as exc:
@@ -490,7 +519,7 @@ def oauth_callback(request, platform):
             "Failed to connect account. Please try again.",
         )
 
-    return redirect("calendar:calendar", workspace_id=workspace_id)
+    return back("calendar:calendar", workspace_id=workspace_id)
 
 
 # ------------------------------------------------------------------
@@ -501,12 +530,26 @@ def oauth_callback(request, platform):
 @login_required
 def select_account(request):
     """Show page/account selection after multi-page OAuth."""
+    return pick_accounts(request)
+
+
+def pick_accounts(request):
+    portal = getattr(request, "portal_workspace", None)
     page_data = request.session.get("oauth_page_select")
     if not page_data:
         messages.error(request, "No accounts to select. Please start over.")
-        return redirect("dashboard")
+        return redirect("client_portal:connections" if portal else "dashboard")
 
     workspace_id = page_data["workspace_id"]
+    if bool(page_data.get("portal")) != bool(portal):
+        raise PermissionDenied
+    if portal and (str(portal.pk) != workspace_id or page_data.get("user_id") != str(request.user.pk)):
+        raise PermissionDenied
+
+    if portal and page_data.get("expires_at", 0) <= timezone.now().timestamp():
+        request.session.pop("oauth_page_select", None)
+        messages.error(request, "Account selection expired. Please connect again.")
+        return redirect("client_portal:connections")
 
     def _render_picker():
         # Resolve publishability here rather than in the template: Django
@@ -519,9 +562,10 @@ def select_account(request):
         ]
         return render(
             request,
-            "social_accounts/account_select.html",
+            "client_portal/select_account.html" if portal else "social_accounts/account_select.html",
             {
                 "pages": rows,
+                "workspace": portal,
                 "platform": page_data["platform"],
                 "workspace_id": workspace_id,
             },
@@ -580,6 +624,7 @@ def select_account(request):
                     workspace_id=workspace_id,
                     platform=platform,
                     profile=profile,
+                    portal_user=request.user if portal else None,
                     access_token=access_token,
                     refresh_token=user_tokens.get("refresh_token"),
                     expires_in=user_tokens.get("expires_in"),
@@ -605,6 +650,8 @@ def select_account(request):
         names = ", ".join(connected)
         messages.success(request, f"Connected: {names}")
 
+    if hasattr(request, "portal_workspace"):
+        return redirect("client_portal:connections")
     return redirect("calendar:calendar", workspace_id=workspace_id)
 
 
@@ -623,17 +670,22 @@ def connect_bluesky(request, workspace_id):
             "social_accounts/bluesky_connect.html",
             {"workspace_id": workspace_id},
         )
+    return start_bluesky(request, workspace_id)
 
+
+def connection_form_error(request, workspace_id, platform):
+    if hasattr(request, "portal_workspace"):
+        return redirect("client_portal:connections")
+    return render(request, f"social_accounts/{platform}_connect.html", {"workspace_id": workspace_id})
+
+
+def start_bluesky(request, workspace_id):
     handle = request.POST.get("handle", "").strip().lstrip("@")
     app_password = request.POST.get("app_password", "").strip()
 
     if not handle or not app_password:
         messages.error(request, "Handle and app password are required.")
-        return render(
-            request,
-            "social_accounts/bluesky_connect.html",
-            {"workspace_id": workspace_id},
-        )
+        return connection_form_error(request, workspace_id, "bluesky")
 
     try:
         provider = _get_provider_for_platform(PlatformCredential.Platform.BLUESKY, request.org.id)
@@ -644,6 +696,7 @@ def connect_bluesky(request, workspace_id):
             workspace_id=workspace_id,
             platform=PlatformCredential.Platform.BLUESKY,
             profile=profile,
+            portal_user=request.user if hasattr(request, "portal_workspace") else None,
             access_token=tokens.access_token,
             refresh_token=tokens.refresh_token,
             expires_in=tokens.expires_in,
@@ -657,12 +710,10 @@ def connect_bluesky(request, workspace_id):
             request,
             "Failed to connect Bluesky account. Check your handle and app password.",
         )
-        return render(
-            request,
-            "social_accounts/bluesky_connect.html",
-            {"workspace_id": workspace_id},
-        )
+        return connection_form_error(request, workspace_id, "bluesky")
 
+    if hasattr(request, "portal_workspace"):
+        return redirect("client_portal:connections")
     return redirect("calendar:calendar", workspace_id=workspace_id)
 
 
@@ -681,15 +732,14 @@ def connect_devto(request, workspace_id):
             "social_accounts/devto_connect.html",
             {"workspace_id": workspace_id},
         )
+    return start_devto(request, workspace_id)
 
+
+def start_devto(request, workspace_id):
     api_key = request.POST.get("api_key", "").strip()
     if not api_key:
         messages.error(request, "A DEV.to API key is required.")
-        return render(
-            request,
-            "social_accounts/devto_connect.html",
-            {"workspace_id": workspace_id},
-        )
+        return connection_form_error(request, workspace_id, "devto")
 
     try:
         provider = _get_provider_for_platform(PlatformCredential.Platform.DEVTO, request.org.id)
@@ -698,14 +748,17 @@ def connect_devto(request, workspace_id):
             workspace_id=workspace_id,
             platform=PlatformCredential.Platform.DEVTO,
             profile=profile,
+            portal_user=request.user if hasattr(request, "portal_workspace") else None,
             access_token=api_key,
         )
         messages.success(request, f"Connected {profile.name} on DEV.to.")
     except Exception:
         logger.exception("DEV.to connection failed")
         messages.error(request, "Failed to connect DEV.to account. Check your API key.")
-        return render(request, "social_accounts/devto_connect.html", {"workspace_id": workspace_id})
+        return connection_form_error(request, workspace_id, "devto")
 
+    if hasattr(request, "portal_workspace"):
+        return redirect("client_portal:connections")
     return redirect("calendar:calendar", workspace_id=workspace_id)
 
 
@@ -725,24 +778,19 @@ def connect_mastodon(request, workspace_id):
             "social_accounts/mastodon_connect.html",
             {"workspace_id": workspace_id},
         )
+    return start_mastodon(request, workspace_id)
 
+
+def start_mastodon(request, workspace_id):
     instance_url = _normalize_mastodon_instance_url(request.POST.get("instance_url", ""))
     if not instance_url:
         messages.error(request, "Instance URL is required.")
-        return render(
-            request,
-            "social_accounts/mastodon_connect.html",
-            {"workspace_id": workspace_id},
-        )
+        return connection_form_error(request, workspace_id, "mastodon")
 
     # Validate against SSRF - reject private/reserved IP ranges
     if not _is_safe_url(instance_url):
         messages.error(request, "Invalid instance URL. Private or reserved addresses are not allowed.")
-        return render(
-            request,
-            "social_accounts/mastodon_connect.html",
-            {"workspace_id": workspace_id},
-        )
+        return connection_form_error(request, workspace_id, "mastodon")
 
     # Check for existing app registration or create one
     try:
@@ -772,11 +820,7 @@ def connect_mastodon(request, workspace_id):
                 request,
                 f"Failed to register with {instance_url}. Check the URL.",
             )
-            return render(
-                request,
-                "social_accounts/mastodon_connect.html",
-                {"workspace_id": workspace_id},
-            )
+            return connection_form_error(request, workspace_id, "mastodon")
 
     # Initiate OAuth
     provider = _get_provider_for_platform(
@@ -920,6 +964,11 @@ def _render_account_card(request, account, workspace_id):
 def disconnect(request, workspace_id, account_id):
     """Disconnect a social account."""
     account = get_object_or_404(SocialAccount.objects.for_workspace(workspace_id), id=account_id)
+    return disconnect_account(request, account)
+
+
+def disconnect_account(request, account):
+    workspace_id = account.workspace_id
     if account.platform == "youtube":
         from .youtube_compliance import purge_connection
 
@@ -1077,6 +1126,7 @@ def _create_or_update_account(
     facebook_user_token_expires_at=None,
     messaging_access=None,
     authorizing_user=None,
+    portal_user=None,
     instagram_login_mode="legacy",
     instagram_business_id="",
 ):
@@ -1159,6 +1209,13 @@ def _create_or_update_account(
             "webhook_retry_count": 0,
         },
     )
+
+    if created and portal_user is not None:
+        account.portal_connected_by = portal_user
+        account.save(update_fields=["portal_connected_by"])
+    elif not created and account.portal_connected_by_id and account.portal_connected_by != portal_user:
+        account.portal_connected_by = None
+        account.save(update_fields=["portal_connected_by"])
 
     if created:
         from apps.calendar.services import create_default_queue_and_slots

@@ -1,0 +1,38 @@
+{% extends "client_portal/portal_base.html" %}
+{% block title %}Discussion · {{ workspace.name }}{% endblock %}
+{% block content %}
+<div class="max-w-2xl mx-auto">
+    <h1 class="portal-heading">Post discussion</h1>
+    <p class="portal-note mb-4">Comments are shared with the team and other clients. They do not change approval status.</p>
+    <div class="portal-panel space-y-3">
+    {% for channel in channels %}
+        <div><strong>{{ channel.social_account.account_name }} · {{ channel.social_account.get_platform_display }}</strong>
+        <span class="portal-note">{{ channel.get_status_display }}</span>
+        <p class="whitespace-pre-line">{{ channel.effective_caption }}</p></div>
+    {% endfor %}
+    </div>
+    <form method="post" class="portal-panel my-4">
+        {% csrf_token %}
+        <label>New comment<textarea class="portal-control" name="body" required maxlength="5000" rows="3" placeholder="Share your feedback…"></textarea></label>
+        <button class="portal-button mt-3">Post comment</button>
+    </form>
+    {% for comment in comments %}
+    <article class="portal-panel mb-3">
+        <strong>{{ comment.author.display_name }}</strong> <time class="portal-note">{{ comment.created_at|date:"M j, g:i A" }}</time>
+        <p class="whitespace-pre-line my-2">{{ comment.body }}</p>
+        {% for reply in comment.replies.all %}
+        <div class="ml-4 border-l pl-4 my-3">
+            <strong>{{ reply.author.display_name }}</strong> <time class="portal-note">{{ reply.created_at|date:"M j, g:i A" }}</time>
+            <p class="whitespace-pre-line">{{ reply.body }}</p>
+        </div>
+        {% endfor %}
+        <details><summary class="portal-link">Reply</summary>
+        <form method="post">
+            {% csrf_token %}<input type="hidden" name="parent_id" value="{{ comment.id }}">
+            <textarea class="portal-control" name="body" aria-label="Reply to {{ comment.author.display_name }}" required maxlength="5000" rows="2"></textarea>
+            <button class="portal-button mt-2">Send reply</button>
+        </form></details>
+    </article>
+    {% empty %}<p class="portal-note">No comments yet.</p>{% endfor %}
+</div>
+{% endblock %}

@@ -1,6 +1,7 @@
 """RBAC middleware that resolves org role + workspace role on every request."""
 
 from django.core.exceptions import PermissionDenied
+from django.urls import Resolver404, resolve
 
 from .models import OrgMembership, WorkspaceMembership
 
@@ -42,6 +43,14 @@ class RBACMiddleware:
         # last_workspace_id for global pages that have no workspace_id in the URL.
         if hasattr(request, "user") and request.user.is_authenticated:
             if getattr(request, "session", {}).get("is_portal_session"):
+                # The provider returns to its existing registered URI. Only
+                # admit the callback for a connection begun in this portal.
+                if request.method == "GET" and request.session.get("social_oauth", {}).get("portal"):
+                    try:
+                        if resolve(request.path_info).view_name == "social_accounts:oauth_callback":
+                            return self.get_response(request)
+                    except Resolver404:
+                        pass
                 if not request.path.startswith("/portal/") and request.path not in {
                     "/accounts/logout/",
                     "/accounts/accept-terms/",

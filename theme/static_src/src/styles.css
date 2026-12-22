@@ -835,3 +835,34 @@ span.flatpickr-weekday {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* Mento Social client portal */
+.portal-nav,.portal-row { display:flex; align-items:center; gap: .875rem; }
+.portal-row { flex-wrap:wrap; justify-content:space-between; }
+.portal-nav { overflow-x:auto; gap:.25rem; padding-bottom:.65rem; }
+.portal-nav a,.portal-button { display:inline-block; white-space:nowrap; border-radius:2rem; font-size:.84rem; font-weight:600; padding:.55rem .95rem; cursor:pointer; }
+.portal-nav a { color:var(--text-secondary); }
+.portal-nav a:hover,.portal-event:hover { background:var(--surface-2); }
+.portal-nav a[aria-current],.portal-button { background:var(--primary); color:var(--on-primary); }
+.portal-button:hover { filter:brightness(.9); }
+.portal-panel { border:1px solid var(--border); border-radius:1rem; padding:1.15rem; background:var(--surface-0); overflow-wrap:anywhere; font-size:.9rem; }
+.portal-heading { font-family:var(--font-display); font-size:1.5rem; letter-spacing:-.025em; font-weight:700; }
+.portal-note { color:var(--text-secondary); font-size:.825rem; }
+.portal-link { font-weight:600; font-size:.875rem; color:var(--primary-text); cursor:pointer; }
+.portal-link:hover { text-decoration:underline; }
+.portal-panel label { max-width:100%; font-weight:500; }
+.portal-control { display:block; width:100%; background:var(--surface-0); color:var(--text-primary); margin-top:.35rem; padding:.65rem; border-radius:.65rem; border:1px solid var(--border); }
+.portal-control::file-selector-button { font-weight:600; cursor:pointer; margin-right:.8rem; }
+.portal-month { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); border-radius:1rem; border:1px solid var(--border); background:var(--border); gap:1px; overflow:hidden; }
+.portal-weekday,.portal-day { padding:.6rem; font-size:.8rem; }
+.portal-weekday { background:var(--surface-2); font-weight:600; text-align:center; }
+.portal-day { min-height:6rem; background:var(--surface-0); }
+.portal-day[aria-current] { box-shadow:inset 0 0 0 2px var(--primary); }
+.portal-event { display:block; margin-top:.4rem; padding:.5rem; font-size:.75rem; border-radius:.55rem; background:var(--primary-soft); overflow-wrap:anywhere; }
+@media (max-width: 639px) {
+  .portal-nav { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); text-align:center; }
+  .portal-nav a { font-size:clamp(.65rem,3vw,.85rem); padding:.5rem 0; }
+  .portal-month { grid-template-columns:1fr; }
+  .portal-weekday,.portal-empty { display:none; }
+  .portal-day { padding:1rem; }
+}

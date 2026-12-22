@@ -125,6 +125,10 @@ class SocialAccount(models.Model):
     last_error = models.TextField(blank=True, default="")
 
     connected_at = models.DateTimeField(auto_now_add=True)
+    # Only clients who added a new channel may remove it through the portal.
+    portal_connected_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
     youtube_authorized_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
